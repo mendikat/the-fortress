@@ -442,6 +442,19 @@ public static class Sounds
             }
             w.Add(new("MSTEP" + (k + 1), Normalize(Mix((squash, 1.0 / squash.Max(v => Math.Abs(v))), (suck, 0.55)), 0.6)));
         }
+        // el agua: el chapuzón, las brazadas, las burbujas, la bocanada al salir y el mordisco de la piraña
+        w.Add(new("SPLASH", Normalize(Mix((Env(LowPass(Noise(0.9), 1500), 0.01, 0.22), 1.0), (Env(BandPass(Noise(0.9), 3000, 0.8), 0.03, 0.12), 0.7), (Make(0.9, t => Math.Sin(2 * Math.PI * (110 - 60 * t) * t) * Math.Exp(-t * 9)), 0.12)), 0.85)));
+        for (int k = 0; k < 2; k++)
+            w.Add(new("SWIM" + (k + 1), Normalize(Make(0.55, t => N() * Math.Sin(Math.PI * Math.Min(1, t / 0.55)) * (0.6 + 0.4 * Math.Sin(t * (38 + k * 9)))).Pipe(x => BandPass(x, 700 + k * 220, 0.9)), 0.5)));
+        {
+            var bub = new float[(int)(0.8 * Rate)];
+            foreach (var (at, f0) in new[] { (0.0, 340.0), (0.13, 460.0), (0.22, 390.0), (0.36, 560.0), (0.47, 500.0), (0.6, 640.0) })
+                for (int u = 0; u < (int)(0.12 * Rate) && (int)(at * Rate) + u < bub.Length; u++)
+                { double t = u / (double)Rate; bub[(int)(at * Rate) + u] += (float)(Math.Sin(2 * Math.PI * (f0 + 1900 * t) * t) * Math.Exp(-t * 34) * Math.Min(1, t * 250)); }
+            w.Add(new("BUBBLES", Normalize(bub, 0.5)));
+        }
+        w.Add(new("GASP", Normalize(Make(0.7, t => N() * Math.Pow(Math.Sin(Math.PI * t / 0.7), 2)).Pipe(x => Mix((BandPass(x, 1100, 1.6), 1.0), (BandPass(x, 2300, 2.2), 0.6))), 0.6)));
+        w.Add(new("BITE", Normalize(Mix((Env(BandPass(Noise(0.25), 2400, 1.2), 0.001, 0.02), 1.0), (Concat(Silence(0.05), Env(LowPass(Noise(0.2), 900), 0.002, 0.05)), 0.8)), 0.8)));
         // cuchillo: el tajo en el aire, la carne y el acero contra la piedra
         w.Add(new("KNIFE", Normalize(Make(0.22, t => N() * Math.Sin(Math.PI * t / 0.22) * Math.Sin(Math.PI * t / 0.22)).Pipe(x => BandPass(x, 1800, 1.4)), 0.6)));
         w.Add(new("KNIFEHIT", Normalize(Reverb(Mix((Env(LowPass(Noise(0.25), 600), 0.002, 0.05), 1.0), (Concat(Silence(0.03), Env(BandPass(Noise(0.2), 900, 2), 0.005, 0.06)), 0.7),

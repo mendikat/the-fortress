@@ -246,13 +246,15 @@ public static class Sprites
     public static Img Jailer(int walk, int pose) => Enemy(0, walk, pose);
 
     /// <summary>
-    /// Un enemigo de frente. type: 0 monje tenebroso (ballesta), 1 guardia (pistola), 2 soldado (escopeta),
-    /// 3 artillero (ametralladora), 4 granadero (dinamita), 5 capitán (bazoka).
+    /// Un enemigo de frente. type: 0 monje tenebroso (ballesta), 1 monje gris (pistola), 2 monje azul (escopeta),
+    /// 3 soldado de la armada con cara de calavera (ametralladora), 4 granadero (dinamita), 5 comandante de camuflaje (bazoka).
     /// walk: 0-3 (paso); pose: 0 andar, 1 apuntar, 2 disparar, 3 dolor.
     /// </summary>
     public static Img Enemy(int type, int walk, int pose)
     {
-        if (type == 0) return Monk(walk, pose);
+        if (type <= 2) return Monk(walk, pose, type);
+        if (type == 5) return Commander.Draw(walk, pose);
+        if (type == 3) return Water.Marine(walk, pose);
         if (type == 6) return Lord(walk, pose);
         var img = new Img(48, 80, false);
         (double, double, double) head, body, cloth, boot = (40, 28, 20), skin = (210, 150, 110), iron = (120, 124, 130), trim;
@@ -392,12 +394,14 @@ public static class Sprites
     /// <summary>
     /// El monje tenebroso: hábito negro hasta el suelo, la cara tapada (dentro de la capucha solo hay negrura y dos ascuas)
     /// y los grilletes rotos de los que se ha soltado, con los eslabones colgando. Lleva una ballesta.
-    /// pose 4: muerto (se apagan las ascuas).
+    /// type: 0 pardo, con ballesta; 1 gris, con pistola; 2 azul oscuro, con escopeta. pose 4: muerto (se apagan las ascuas).
     /// </summary>
-    static Img Monk(int walk, int pose)
+    static Img Monk(int walk, int pose, int type = 0)
     {
         var img = new Img(48, 80, false);
         (double, double, double) robe = (92, 76, 70), hood = (80, 64, 60), rope = (196, 172, 122), bone = (206, 194, 166), iron = (136, 142, 150), wood = (112, 70, 36);
+        if (type == 1) { robe = (128, 130, 136); hood = (112, 114, 120); }                 // el de la pistola, de gris
+        if (type == 2) { robe = (34, 48, 108); hood = (28, 40, 92); }                      // el de la escopeta, de azul oscuro
         if (pose == 3) { robe = Mix(robe, (150, 24, 20), 0.3); hood = Mix(hood, (150, 24, 20), 0.25); }
         int bob = walk % 2 == 1 ? 1 : 0, sway = walk == 1 ? -2 : walk == 3 ? 2 : 0;       // el bajo del hábito va de lado a lado
         bool aim = pose == 1 || pose == 2;
@@ -441,11 +445,35 @@ public static class Sprites
             img.Poly(new (double, double)[] { (24 + sx * 9, 26 + bob), (24 + sx * 14, 28 + bob), (24 + sx * 15, by + 7 + bob), (24 + sx * 9, by + 3 + bob), (24 + sx * 7, by - 2 + bob) }, (x, y) => Mul(robe, k));
             img.Ellipse(24 + sx * 11.5, by + 3 + bob, 3.5, 2.5, (a, b) => (16, 12, 12));      // la boca de la manga
         }
-        img.Line(3, by + 1 + bob, 24, by - 3 + bob, iron.Item1, iron.Item2, iron.Item3, 2); img.Line(45, by + 1 + bob, 24, by - 3 + bob, iron.Item1 * 0.85, iron.Item2 * 0.85, iron.Item3 * 0.85, 2);
-        if (pose == 2) img.Line(3, by + 1 + bob, 45, by + 1 + bob, 220, 210, 180, 1);         // la cuerda, suelta
-        else { img.Line(3, by + 1 + bob, 24, by + 4 + bob, 220, 210, 180, 1); img.Line(45, by + 1 + bob, 24, by + 4 + bob, 220, 210, 180, 1); }
-        img.Rect(22, by - 5 + bob, 26, by + 6 + bob, wood.Item1, wood.Item2, wood.Item3); img.Rect(22, by - 5 + bob, 22, by + 6 + bob, wood.Item1 * 1.35, wood.Item2 * 1.35, wood.Item3 * 1.35);
-        if (pose != 2) { img.Rect(24, by - 6 + bob, 24, by + 2 + bob, 214, 216, 224); img.Set(24, by - 7 + bob, 255, 255, 255); }
+        if (type == 0)
+        {
+            img.Line(3, by + 1 + bob, 24, by - 3 + bob, iron.Item1, iron.Item2, iron.Item3, 2); img.Line(45, by + 1 + bob, 24, by - 3 + bob, iron.Item1 * 0.85, iron.Item2 * 0.85, iron.Item3 * 0.85, 2);
+            if (pose == 2) img.Line(3, by + 1 + bob, 45, by + 1 + bob, 220, 210, 180, 1);         // la cuerda, suelta
+            else { img.Line(3, by + 1 + bob, 24, by + 4 + bob, 220, 210, 180, 1); img.Line(45, by + 1 + bob, 24, by + 4 + bob, 220, 210, 180, 1); }
+            img.Rect(22, by - 5 + bob, 26, by + 6 + bob, wood.Item1, wood.Item2, wood.Item3); img.Rect(22, by - 5 + bob, 22, by + 6 + bob, wood.Item1 * 1.35, wood.Item2 * 1.35, wood.Item3 * 1.35);
+            if (pose != 2) { img.Rect(24, by - 6 + bob, 24, by + 2 + bob, 214, 216, 224); img.Set(24, by - 7 + bob, 255, 255, 255); }
+        }
+        else if (type == 1)                                                               // pistola, a dos manos
+        {
+            img.Rect(21, by - 6 + bob, 27, by + 1 + bob, 58, 60, 68); img.Rect(21, by - 6 + bob, 27, by - 5 + bob, 120, 124, 134); img.Rect(22, by + 1 + bob, 26, by + 8 + bob, 104, 64, 34);
+            if (aim) { img.Ellipse(24, by - 2.5 + bob, 2.4, 2.4, (a, b) => (104, 108, 118)); img.Ellipse(24, by - 2.5 + bob, 1.4, 1.4, (a, b) => (6, 6, 6)); }
+        }
+        else if (aim)                                                                     // escopeta, de frente: los dos cañones
+        {
+            img.Rect(18, by - 5 + bob, 30, by + 3 + bob, 66, 68, 76); img.Rect(18, by - 5 + bob, 30, by - 4 + bob, 128, 132, 142);
+            foreach (int gx in new[] { 21, 27 }) { img.Ellipse(gx, by - 1 + bob, 2.8, 2.8, (a, b) => (104, 108, 118)); img.Ellipse(gx, by - 1 + bob, 1.8, 1.8, (a, b) => (6, 6, 6)); }
+            img.Rect(21, by + 4 + bob, 27, by + 7 + bob, wood.Item1, wood.Item2, wood.Item3);
+        }
+        else                                                                              // y cruzada, al andar
+        {
+            img.Line(9, by + 9 + bob, 40, by - 9 + bob, 60, 62, 70, 3); img.Line(10, by + 7 + bob, 40, by - 10 + bob, 128, 132, 142, 1);
+            img.Line(7, by + 10 + bob, 18, by + 4 + bob, wood.Item1, wood.Item2, wood.Item3, 5); img.Line(25, by + bob, 31, by - 4 + bob, wood.Item1 * 1.2, wood.Item2 * 1.2, wood.Item3 * 1.2, 3);
+        }
+        if (type != 0 && pose == 2)
+        {
+            double r = type == 2 ? 9 : 6;
+            img.Ellipse(24, by - 2 + bob, r, r * 0.85, (a, b) => (246, 150, 40)); img.Ellipse(24, by - 2 + bob, r * 0.6, r * 0.5, (a, b) => (255, 244, 190));
+        }
         foreach (int sx in new[] { -1, 1 })
         {
             int hx = 24 + sx * 7, y0 = by + 2 + bob;
@@ -560,9 +588,9 @@ public static class Sprites
 
     public static Img EnemyDeath(int type, int frame)
     {
-        var body = Enemy(type, 0, type == 0 && frame > 0 ? 4 : 3);
-        if (type == 0 && frame == 2) return Rotate(body, 55, 96, 60, 24, 78, 26, 57);       // el hábito y la capucha abultan más
-        if (type == 0 && frame == 3)
+        var body = Enemy(type, 0, type <= 2 && frame > 0 ? 4 : 3);
+        if (type <= 2 && frame == 2) return Rotate(body, 55, 96, 60, 24, 78, 26, 57);       // el hábito y la capucha abultan más
+        if (type <= 2 && frame == 3)
         {
             var m = new Img(88, 36, false);
             m.Ellipse(50, 32, 34, 3.5, (a, b) => (110, 6, 6), 0.9);

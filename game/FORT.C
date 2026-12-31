@@ -27,6 +27,10 @@
 #define PWALLDIST 128L
 #define JUMPVEL 704                   // salto: sube 221 unidades (si cambia, también JumpClimb en tools/forge/MapGen.cs)
 #define CROUCHEYE (232<<4)            // agachado (Z)
+#define SWIMBODY (232<<4)             // nadando, el cuerpo va encogido
+#define SWIMDEPTH 300                 // con el agua más honda (sector.extra) se nada; con menos, se vadea (Deep en tools/forge/MapGen.cs)
+#define FLOATEYE (48<<4)              // flotando, los ojos quedan un poco por encima del agua
+#define AIRMAX (MOVESPERSECOND*20)    // el oxígeno: 20 segundos
 #define PCEILDIST (eyeh+(32<<4)-STEPZ)
 #define VIEWY2 167                    // la vista 3D acaba encima de la barra de estado
 #define AIMY 116                      // la mira (coordenada de rotatesprite: se ve 16 píxeles por debajo del centro)
@@ -158,7 +162,6 @@ faketimerhandler()
 #define K_PGDN 0xd1
 #define K_HOME 0xc7
 #define K_C 0x2e
-#define K_F 0x21
 
 static int readkey(void)           // la siguiente tecla pulsada, 0 si no hay
 {
@@ -270,25 +273,28 @@ static long have[NUMWEAPONS+1], magv[NUMWEAPONS+1], ammov[NUMAMMO], curweap, wan
 
 // enemigos: seis tipos, cada uno con once teselas seguidas a partir de JAILER
 // (4 pasos, apuntar, disparar, dolor y 4 de muerte)
-#define NUMETYPES 7
+#define NUMETYPES 8
 #define T_JAILER 0      // monje tenebroso: ballesta
-#define T_GUARD 1       // guardia: pistola
-#define T_SOLDIER 2     // soldado: escopeta (terrible de cerca)
-#define T_GUNNER 3      // artillero: ametralladora (ráfagas)
+#define T_GUARD 1       // monje gris: pistola
+#define T_SOLDIER 2     // monje azul oscuro: escopeta (terrible de cerca)
+#define T_GUNNER 3      // soldado de la armada, de camuflaje y con cara de calavera: ametralladora (ráfagas)
 #define T_BOMBER 4      // granadero: lanza dinamita
-#define T_CAPTAIN 5     // capitán: bazoka
+#define T_CAPTAIN 5     // comandante, de camuflaje: bazoka
 #define T_LORD 6        // el Señor de la Fortaleza (el jefe del nivel 8): cañón de dos bocas, ráfagas y cohetes
-#define EPIC(i,f) (JAILER + sprtype[i]*11 + (f))
+#define T_PIRANHA 7     // solo en el agua: muerde (sus once teselas van aparte, a partir de PIRANHA)
+#define EPIC(i,f) ((sprtype[i] == T_PIRANHA ? PIRANHA : JAILER + sprtype[i]*11) + (f))
 #define F_AIM 4
 #define F_FIRE 5
 #define F_PAIN 6
 #define F_DIE 7
-static long ehp[NUMETYPES]    = { 60, 50, 80, 90, 60, 160, 1600 };
-static long eaim[NUMETYPES]   = { 16, 10, 20, 12, 24, 30, 14 };     // lo que tardan en disparar desde que te ven
-static long escore[NUMETYPES] = { 100, 100, 150, 200, 150, 400, 5000 };
-static char *esound[NUMETYPES] = { "JXBOW", "PISTOL", "SHOTGUN", "MG", "THROW", "ROCKET", "MG" };
+static long ehp[NUMETYPES]    = { 60, 50, 80, 90, 60, 160, 1600, 24 };
+static long eaim[NUMETYPES]   = { 16, 10, 20, 12, 24, 30, 14, 0 };     // lo que tardan en disparar desde que te ven
+static long escore[NUMETYPES] = { 100, 100, 150, 200, 150, 400, 5000, 75 };
+static char *esound[NUMETYPES] = { "JXBOW", "PISTOL", "SHOTGUN", "MG", "THROW", "ROCKET", "MG", "BITE" };
 static short edroppic[NUMETYPES];       // munición que sueltan al morir (se rellena en main)
-static short edroplot[NUMETYPES] = { 20, 21, 22, 21, 24, 23, 23 };
+static short edroplot[NUMETYPES] = { 20, 21, 22, 21, 24, 23, 23, 0 };
+static long air = AIRMAX;               // el oxígeno que queda (en movimientos)
+static char swimming, underwater, leaping, wetmsg;      // nadando; con la cabeza bajo el agua; saltando fuera del agua
 static short boss = -1;                 // el jefe, si lo hay en el nivel
 static char bossawake, bossdead;
 
@@ -335,6 +341,14 @@ static void doanims(void)
 	}
 }
 
+// la z de la superficie del agua en un sector; si está seco, por debajo de todo
+static long waterz(short sect)
+{
+	if (sect < 0 || sector[sect].extra <= 0) return 0x7fffffff;
+	return sector[sect].floorz - ((long)sector[sect].extra<<4);
+}
+static char deepwater(short sect) { return sect >= 0 && sector[sect].extra >= SWIMDEPTH; }
+
 static void addscore(long n)
 {
 	score += n;
@@ -372,6 +386,12 @@ static void doeffects(void)
 		if (sprite[i].picnum >= EXPLO0 && sprite[i].picnum <= EXPLO5) { first = EXPLO0; last = EXPLO5; }
 		else if (sprite[i].picnum >= BLOOD0 && sprite[i].picnum <= BLOOD3) { first = BLOOD0; last = BLOOD3; }
 		else if (sprite[i].picnum >= ZAP0 && sprite[i].picnum <= ZAP3) { first = ZAP0; last = ZAP3; }
+		else if (sprite[i].picnum == BUBBLE)          // sube hasta la superficie
+		{
+			sprite[i].z -= 160; sprite[i].x += (krand()&7)-3; sprite[i].y += (krand()&7)-3;
+			if (++sprtimer[i] > 90 || sprite[i].z < waterz(sprite[i].sectnum)+(8<<4) || sprite[i].z < sector[sprite[i].sectnum].ceilingz) deletesprite(i);
+			continue;
+		}
 		else { first = PUFF0; last = PUFF3; }
 		if (++sprtimer[i] >= 4)
 		{
@@ -524,7 +544,7 @@ static void killenemy(short i)
 	sprstate[i] = E_DIE; sprtimer[i] = 0;
 	sprite[i].picnum = EPIC(i,F_DIE);
 	sprite[i].cstat &= ~(1|256);
-	sndat("JDEATH",sprite[i].x,sprite[i].y);
+	sndat(sprtype[i] == T_PIRANHA ? "KNIFEHIT" : "JDEATH",sprite[i].x,sprite[i].y);
 	kills++;
 	addscore(escore[sprtype[i]]);
 	if (sprtype[i] == T_LORD)              // cae el jefe: se hunde entre explosiones y, con las cuatro piezas, se abre el portón
@@ -535,7 +555,7 @@ static void killenemy(short i)
 		if (pieces >= 4) unlockexit(); else setmessage("¡EL SEÑOR DE LA FORTALEZA HA CAÍDO!");
 	}
 	// sueltan la munición de su arma (los monjes, solo a veces)
-	if (sprtype[i] != T_JAILER || (krand()&1))
+	if (sprtype[i] != T_PIRANHA && (sprtype[i] != T_JAILER || (krand()&1)))
 	{
 		j = spawn(sprite[i].sectnum,sprite[i].x+(krand()&63)-32,sprite[i].y+(krand()&63)-32,sprite[i].z,edroppic[sprtype[i]],ST_PICKUP,15);
 		if (j >= 0) sprite[j].lotag = edroplot[sprtype[i]];
@@ -553,6 +573,7 @@ static void hurtenemy(short i, long dmg)
 		if ((krand()&15) == 0) sndat("JPAIN",sprite[i].x,sprite[i].y);
 		return;
 	}
+	if (sprtype[i] == T_PIRANHA) { sprburst[i] = 20; sprite[i].ang = krand()&2047; return; }      // huye un momento
 	sprstate[i] = E_PAIN; sprtimer[i] = 8;
 	sprite[i].picnum = EPIC(i,F_PAIN);
 	if ((krand()&3) == 0) sndat("JPAIN",sprite[i].x,sprite[i].y);
@@ -577,6 +598,13 @@ static void hurtplayer(long dmg)
 	else snd("PHURT");
 }
 
+static void drown(long dmg)            // lo que quita la falta de aire: el escudo no sirve de nada
+{
+	if (health <= 0 || devmode) return;
+	health -= dmg;
+	if (health <= 0) { health = 0; deadtime = 1; snd("PDEATH"); setmessage("TE HAS AHOGADO"); }
+}
+
 static void explode(long x, long y, long z, short sect, long radius, long dmg, int hurtme)
 {
 	short i, nexti;
@@ -589,7 +617,7 @@ static void explode(long x, long y, long z, short sect, long radius, long dmg, i
 		if (sprstate[i] == E_DIE) continue;
 		d = dist2d(sprite[i].x-x,sprite[i].y-y);
 		if (d >= radius) continue;
-		eyez = sprite[i].z - (256<<4);
+		eyez = sprite[i].z - ((sprtype[i] == T_PIRANHA ? 16 : 256)<<4);
 		if (!cansee(x,y,z-(16<<4),sect,sprite[i].x,sprite[i].y,eyez,sprite[i].sectnum)) continue;
 		if (!hurtme && sprtype[i] != T_LORD) killenemy(i);          // tu bazuca: mata de una (al jefe, solo le hace mucho daño)
 		else if (!hurtme) hurtenemy(i,260L);
@@ -620,7 +648,7 @@ static void hitscanshot(long dang, long dz, long dmg)
 		if (curweap == W_TESLA && (levelclock&7) == 0) sndat("ZAP",hitx,hity);
 		// en la cabeza (el tercio de arriba del dibujo) muere cualquiera de un solo disparo
 		if (sprtype[hitsprite] == T_LORD) { hurtenemy(hitsprite,hitz < top + (e->z-top)*3/10 ? dmg*3 : dmg); return; }   // al jefe, la cabeza le duele el triple
-		if (sprstate[hitsprite] != E_DIE && hitz < top + (e->z-top)*3/10)
+		if (sprtype[hitsprite] != T_PIRANHA && sprstate[hitsprite] != E_DIE && hitz < top + (e->z-top)*3/10)
 		{
 			killenemy(hitsprite);
 			snd("HEADSHOT");
@@ -657,7 +685,7 @@ static void knifestab(void)
 		if (sprstate[hitsprite] == E_DIE) return;
 		spawn(hitsect,hitx,hity,hitz,BLOOD0,ST_EFFECT,28);
 		sndat("KNIFEHIT",hitx,hity);
-		d = sprtype[hitsprite] == T_LORD ? 45 : ehp[sprtype[hitsprite]]*(40+krand()%16)/100 + 1;    // del 40 al 55 % de su vida (al jefe, 45)
+		d = sprtype[hitsprite] == T_LORD ? 45 : sprtype[hitsprite] == T_PIRANHA ? 30 : ehp[sprtype[hitsprite]]*(40+krand()%16)/100 + 1;    // del 40 al 55 % de su vida (al jefe, 45)
 		if (doubletime > 0) d <<= 1;
 		hurtenemy(hitsprite,d);
 		return;
@@ -714,7 +742,7 @@ static void doprojectiles(void)
 			if (hit != 0 || spr->z <= cz || spr->z >= fz)
 			{
 				spr->z = max(min(spr->z,fz-(32<<4)),cz+(32<<4));
-				explode(spr->x,spr->y,spr->z,spr->sectnum,1100L,spr->owner >= 0 ? (sprtype[spr->owner] == T_LORD ? 60L : 100L) : doubletime > 0 ? 260L : 130L,
+				explode(spr->x,spr->y,spr->z,spr->sectnum,spr->owner >= 0 ? 800L : 1100L,spr->owner >= 0 ? (sprtype[spr->owner] == T_LORD ? 60L : 100L) : doubletime > 0 ? 260L : 130L,
 					spr->owner >= 0);   // tu propio bazuca no te hace daño
 				deletesprite(i);
 			}
@@ -727,7 +755,7 @@ static void doprojectiles(void)
 			if (spr->z <= cz) { spr->z = cz+1; spr->zvel = 0; }
 			if (--sprtimer[i] <= 0)
 			{
-				explode(spr->x,spr->y,spr->z,spr->sectnum,1400L,spr->owner >= 0 ? 110L : doubletime > 0 ? 300L : 150L,1);
+				explode(spr->x,spr->y,spr->z,spr->sectnum,spr->owner >= 0 ? 800L : 1400L,spr->owner >= 0 ? 110L : doubletime > 0 ? 300L : 150L,1);
 				deletesprite(i);
 			}
 		}
@@ -836,10 +864,12 @@ static void giveweapon(long w)
 static void moveenemy(short i, long speed)
 {
 	long dax, day, daz, cz, fz, ch, fh;
+	long ox, oy;
 	short dasect, cs;
 	spritetype *spr;
 
 	spr = &sprite[i];
+	ox = spr->x; oy = spr->y;
 	dax = (long)sintable[(spr->ang+512)&2047]*speed;
 	day = (long)sintable[spr->ang&2047]*speed;
 	dasect = spr->sectnum;
@@ -847,6 +877,7 @@ static void moveenemy(short i, long speed)
 	cs = spr->cstat; spr->cstat &= ~1;
 	if (clipmove(&spr->x,&spr->y,&daz,&dasect,dax,day,((long)spr->clipdist)<<2,(256<<4),(160<<4),CLIPMASK0) != 0)
 		sprcool[i] = 0;    // chocó: buscará otra dirección
+	if (deepwater(dasect) && !deepwater(spr->sectnum)) { spr->x = ox; spr->y = oy; dasect = spr->sectnum; sprcool[i] = 0; }   // no saben nadar
 	if (dasect >= 0 && dasect != spr->sectnum) changespritesect(i,dasect);
 	getzrange(spr->x,spr->y,spr->z-(256<<4),spr->sectnum,&cz,&ch,&fz,&fh,((long)spr->clipdist)<<2,CLIPMASK0);
 	spr->cstat = cs;
@@ -860,13 +891,22 @@ static long hitroll(long d, long base, long div, long lo)   // ¿acierta un disp
 	return (krand()&255) < chance;
 }
 
+// cuánto se desvía un proyectil: la mitad de las veces sale bien dirigido y la otra mitad, claramente a un lado
+static short wildaim(long side)
+{
+	long a;
+	if (krand()&256) return (short)((krand()&31)-16);
+	a = side + (krand()%110);
+	return (short)((krand()&256) ? a : -a);
+}
+
 // lanza un proyectil (cohete o dinamita) desde el enemigo i hacia ti
 static void enemylaunch(short i, long d)
 {
 	spritetype *spr = &sprite[i];
-	short j, a;
+	short j, a, off = wildaim(90L);
 	long speed, sz, tz, t;
-	a = getangle(posx-spr->x,posy-spr->y);
+	a = (short)((getangle(posx-spr->x,posy-spr->y)+off)&2047);
 	sz = spr->z - (400<<4);
 	tz = posz + eyeh;                    // tus pies
 	if (sprtype[i] == T_CAPTAIN)
@@ -880,7 +920,7 @@ static void enemylaunch(short i, long d)
 	{
 		// la dinamita vuela unos 35 movimientos; la velocidad sale de la distancia
 		t = 35;
-		speed = max(min(d/t,90),8);
+		speed = max(min(d/t + (klabs((long)off) > 20 ? 32 : 0),90),8);     // la mal lanzada, además, se pasa de largo
 		j = spawn(spr->sectnum,spr->x+((sintable[(a+512)&2047]*170)>>14),spr->y+((sintable[a]*170)>>14),sz,TNTFLY,ST_PROJ,20);
 		if (j < 0) return;
 		sprite[j].zvel = (short)max(min((tz-sz-40*t*(t+1)/2)/t,0),-1400);
@@ -896,12 +936,12 @@ static void enemylaunch(short i, long d)
 static void lordrockets(short i, long d)
 {
 	spritetype *spr = &sprite[i];
-	short j, a, k;
+	short j, a, k, off = wildaim(150L);
 	long sz, tz;
 	sndat("ROCKET",spr->x,spr->y);
 	for(k=-1;k<=1;k++)
 	{
-		a = (getangle(posx-spr->x,posy-spr->y) + k*70)&2047;
+		a = (getangle(posx-spr->x,posy-spr->y) + k*70 + off)&2047;
 		sz = spr->z - (560<<4); tz = posz + (160<<4);
 		j = spawn(spr->sectnum,spr->x+((sintable[(a+512)&2047]*260)>>14),spr->y+((sintable[a]*260)>>14),sz,ROCKET,ST_PROJ,30);
 		if (j < 0) return;
@@ -913,20 +953,68 @@ static void lordrockets(short i, long d)
 	}
 }
 
-// el disparo del enemigo i cuando sale de apuntar
+// el disparo del enemigo i cuando sale de apuntar; todos pueden fallar, también de cerca (la escopeta, con el tiro entero)
 static void enemyattack(short i, long d)
 {
 	long k;
 	sndat(esound[sprtype[i]],sprite[i].x,sprite[i].y);
 	switch(sprtype[i])
 	{
-	case T_JAILER:  if (hitroll(d,220,25,16)) hurtplayer(5+(krand()%6)); break;
-	case T_GUARD:   if (hitroll(d,230,22,16)) hurtplayer(4+(krand()&3)); break;
-	case T_SOLDIER: for(k=0;k<6;k++) if (hitroll(d,240,10,4)) hurtplayer(3+(krand()%3)); break;
-	case T_GUNNER:  if (hitroll(d,200,25,12)) hurtplayer(3+(krand()%3)); break;
-	case T_LORD:    if (sprburst[i] == 8 || sprburst[i] == 3) lordrockets(i,d); else if (hitroll(d,210,30,24)) hurtplayer(4+(krand()%4)); break;
+	case T_JAILER:  if (hitroll(d,140,25,12)) hurtplayer(5+(krand()%6)); break;
+	case T_GUARD:   if (hitroll(d,140,25,10)) hurtplayer(4+(krand()&3)); break;
+	case T_SOLDIER: if (hitroll(d,150,25,8)) for(k=0;k<6;k++) if (hitroll(d,170,20,30)) hurtplayer(3+(krand()%3)); break;
+	case T_GUNNER:  if (hitroll(d,90,30,6)) hurtplayer(3+(krand()%3)); break;
+	case T_LORD:    if (sprburst[i] == 8 || sprburst[i] == 3) lordrockets(i,d); else if (hitroll(d,130,30,14)) hurtplayer(4+(krand()%4)); break;
 	default:        enemylaunch(i,d); break;
 	}
+}
+
+// las pirañas: rondan a media agua y, si te metes en ella, van a por ti; muerden, se apartan y vuelven
+static void dopiranha(short i)
+{
+	spritetype *spr = &sprite[i];
+	long d, wz, tz, lo, hi, ox, oy, daz, speed = 7;
+	short a, dasect;
+	char prey;
+
+	wz = waterz(spr->sectnum);
+	lo = max(wz,sector[spr->sectnum].ceilingz) + (90<<4); hi = sector[spr->sectnum].floorz - (24<<4);     // la z es la de la panza
+	d = dist2d(posx-spr->x,posy-spr->y);
+	prey = health > 0 && d < 3600 && sector[cursect].extra > 0 && posz+eyeh > waterz(cursect)+(40<<4)
+		&& cansee(spr->x,spr->y,spr->z-(40<<4),spr->sectnum,posx,posy,max(posz,waterz(cursect)+(16<<4)),cursect);
+	if (sprtimer[i] > 0) sprtimer[i]--;
+	if (sprburst[i] > 0) { sprburst[i]--; speed = 16; tz = spr->z; }                // se aparta tras morder o si la hieren
+	else if (prey)
+	{
+		speed = 22;
+		a = (short)(((getangle(posx-spr->x,posy-spr->y)-spr->ang+1024)&2047)-1024);
+		spr->ang = (short)((spr->ang+max(min(a,130),-130))&2047);
+		tz = posz+(110<<4);
+		if (d < 210) speed = 4;
+		if (d < 230 && klabs(spr->z-(30<<4)-(posz+(80<<4))) < (260<<4) && sprtimer[i] <= 0)
+		{
+			sndat("BITE",spr->x,spr->y);
+			spawn(spr->sectnum,(posx+spr->x)>>1,(posy+spr->y)>>1,spr->z,BLOOD0,ST_EFFECT,20);
+			hurtplayer(3+(krand()&3));
+			sprtimer[i] = 64; sprburst[i] = 26;
+			spr->ang = (short)((spr->ang+700+(krand()&511))&2047);
+		}
+	}
+	else
+	{
+		tz = spr->z + ((sintable[(lockclock*2+i*300)&2047])>>9);
+		if (--sprcool[i] <= 0) { spr->ang = krand()&2047; sprcool[i] = 40+(krand()&63); }
+	}
+	spr->z += max(min(tz-spr->z,140L),-140L);
+	spr->z = max(min(spr->z,hi),lo);
+	ox = spr->x; oy = spr->y; daz = spr->z - (20<<4); dasect = spr->sectnum;
+	if (clipmove(&spr->x,&spr->y,&daz,&dasect,(long)sintable[(spr->ang+512)&2047]*speed,(long)sintable[spr->ang&2047]*speed,64L,(24<<4),(8<<4),CLIPMASK0) != 0
+		&& !prey) sprcool[i] = 0;
+	if (!deepwater(dasect)) { spr->x = ox; spr->y = oy; spr->ang = krand()&2047; }      // del agua no sale
+	else if (dasect != spr->sectnum) changespritesect(i,dasect);
+	spr->picnum = sprtimer[i] > 52 ? EPIC(i,F_FIRE) : prey && d < 700 && (lockclock&32) ? EPIC(i,F_AIM) : EPIC(i,((lockclock>>4)+i)&3);
+	a = (short)((spr->ang-getangle(spr->x-posx,spr->y-posy))&2047);                 // de perfil, hacia donde nada
+	if (a < 1024) spr->cstat &= ~4; else spr->cstat |= 4;
 }
 
 static void doenemies(void)
@@ -941,17 +1029,19 @@ static void doenemies(void)
 		spr = &sprite[i];
 		if (sprstate[i] == E_DIE)
 		{
+			if (sprtype[i] == T_PIRANHA) spr->z = max(spr->z-(14<<4),max(waterz(spr->sectnum),sector[spr->sectnum].ceilingz)+(30<<4));    // flota panza arriba
 			if (++sprtimer[i] >= 6)
 			{
 				sprtimer[i] = 0;
 				if (spr->picnum < EPIC(i,F_DIE+3)) spr->picnum++;
-				if (spr->picnum == EPIC(i,F_DIE+3)) { spr->xrepeat = spr->yrepeat = (sprtype[i] == T_LORD ? 44 : 26); changespritestat(i,ST_CORPSE); }
+				if (spr->picnum == EPIC(i,F_DIE+3)) { spr->xrepeat = spr->yrepeat = (sprtype[i] == T_LORD ? 44 : sprtype[i] == T_PIRANHA ? 20 : 26); changespritestat(i,ST_CORPSE); }
 			}
 			continue;
 		}
+		if (sprtype[i] == T_PIRANHA) { dopiranha(i); continue; }
 		d = dist2d(posx-spr->x,posy-spr->y);
 		eyez = spr->z - (tilesizy[JAILER]*spr->yrepeat<<2) + (64<<4);
-		sees = (health > 0) && d < 9000 && cansee(spr->x,spr->y,eyez,spr->sectnum,posx,posy,posz,cursect);
+		sees = (health > 0) && d < (underwater ? 700 : 9000) && cansee(spr->x,spr->y,eyez,spr->sectnum,posx,posy,posz,cursect);
 
 		switch(sprstate[i])
 		{
@@ -1156,17 +1246,19 @@ static long stepdist;              // lo andado desde el último paso
 // una pisada: suena según el suelo que se pisa; más fuerte corriendo, casi muda agachado
 static void footstep(long doubvel)
 {
-	static char *steps[5][4] =
+	static char *steps[6][4] =
 	{
 		{ "STEP1", "STEP2", "STEP3", "STEP4" },         // losa
 		{ "GSTEP1", "GSTEP2", "GSTEP3", "GSTEP4" },     // tierra y grava
 		{ "WSTEP1", "WSTEP2", "WSTEP3", "WSTEP4" },     // tablas
 		{ "HSTEP1", "HSTEP2", "HSTEP3", "HSTEP4" },     // hierba
-		{ "MSTEP1", "MSTEP2", "MSTEP3", "MSTEP4" }      // barro
+		{ "MSTEP1", "MSTEP2", "MSTEP3", "MSTEP4" },     // barro
+		{ "SWIM1", "SWIM2", "SWIM1", "SWIM2" }          // vadeando
 	};
 	static long last = -1;
 	long n, kind = 0, vol = doubvel >= 4 ? 210 : doubvel >= 2 ? 150 : 80;
 	if ((globlohit&49152) == 49152) kind = 2;           // encima de un barril o de un cofre
+	else if (sector[cursect].extra > 0) kind = 5;
 	else switch(sector[cursect].floorpicnum)
 	{
 		case FLOOR_DIRT: kind = 1; break;
@@ -1200,12 +1292,98 @@ static void playerinput(void)
 	if (keystatus[K_HOME]) horiz = 100;
 }
 
+// el aire: bajo el agua se gasta, y con él se va también la vida; sin aire, se va muy deprisa. Fuera se recupera enseguida
+static void breathe(void)
+{
+	static long tick;
+	short j;
+	char was = underwater;
+	underwater = (char)(health > 0 && posz > waterz(cursect));
+	if (underwater)
+	{
+		tick++;
+		if (!was) { tick = 1; snd("SPLASH"); }
+		if (tick%60 == 20) snd("BUBBLES");
+		if (tick%9 == 0)
+		{
+			j = spawn(cursect,posx+(sintable[(ang+512)&2047]>>7)+(krand()&63)-32,posy+(sintable[ang&2047]>>7)+(krand()&63)-32,posz+((krand()&127)<<4),BUBBLE,ST_EFFECT,(char)(8+(krand()&7)));
+			(void)j;
+		}
+		if (devmode) { air = AIRMAX; return; }
+		if (air > 0)
+		{
+			air--;
+			if (tick%MOVESPERSECOND == 0) drown(1L);
+			if (air == AIRMAX/4) setmessage("¡TE QUEDA POCO OXÍGENO!");
+			if (air == 0) setmessage("¡SIN OXÍGENO! ¡SUBE!");
+		}
+		else if (tick%10 == 0) { drown(4L); painflash = 3; if (tick%40 == 0) snd("PHURT"); }
+	}
+	else
+	{
+		if (was && health > 0) snd(air < AIRMAX/3 ? "GASP" : "SPLASH");
+		air = min(air+12,AIRMAX);
+	}
+}
+
+// nadar: A sube, Z baja y, avanzando, se va hacia donde se mira; quieto, se sube flotando. Devuelve 0 si no se está nadando
+static int swim(void)
+{
+	long wz, want, top, xvect, yvect, tz, ox, oy, k;
+
+	if (leaping && hvel >= 0) leaping = 0;
+	wz = waterz(cursect);
+	if (!deepwater(cursect) || leaping || health <= 0 || posz+SWIMBODY < wz+(120<<4)) { swimming = 0; return 0; }
+	if (!swimming)
+	{
+		swimming = 1;
+		if (hvel > 300) { snd("SPLASH"); for(k=0;k<4;k++) spawn(cursect,posx+(krand()&127)-64,posy+(krand()&127)-64,wz-(8<<4),PUFF0,ST_EFFECT,24); }
+		if (!wetmsg) { wetmsg = 1; setmessage("AGUA: A PARA SUBIR, Z PARA BUCEAR"); }
+	}
+	eyeh = max(eyeh-(40<<4),SWIMBODY);
+	top = wz - FLOATEYE;
+	if (jumpreq)
+	{
+		jumpreq = 0;
+		if (posz <= top+(24<<4)) { leaping = 1; hvel = -JUMPVEL; posz += hvel; eyeh = SWIMBODY; swimming = 0; snd("SPLASH"); return 0; }     // de un salto, a la orilla
+	}
+	k = (runlock ^ (keystatus[K_LSHIFT]|keystatus[K_RSHIFT])) ? 3 : 2;
+	xvect = ((fvel*k*(long)sintable[(ang+512)&2047])>>3) + ((svel*k*(long)sintable[ang&2047])>>3);
+	yvect = ((fvel*k*(long)sintable[ang&2047])>>3) + ((svel*k*(long)sintable[(ang+1536)&2047])>>3);
+	ox = posx; oy = posy;
+	tz = posz + eyeh - STEPZ;
+	if (xvect|yvect) clipmove(&posx,&posy,&tz,&cursect,xvect,yvect,PWALLDIST,PCEILDIST,(16<<4),CLIPMASK0);
+	pushmove(&posx,&posy,&tz,&cursect,PWALLDIST,PCEILDIST,(16<<4),CLIPMASK0);
+	getzrange(posx,posy,tz,cursect,&globhiz,&globhihit,&globloz,&globlohit,PWALLDIST,CLIPMASK0);
+	if (avel) ang = (ang + ((avel*3)>>4)) & 2047;
+
+	want = -100;                                             // la flotación
+	if (fvel && (posz > top+(16<<4) || horiz < 85)) want -= (horiz-100)*fvel/32;
+	if (keystatus[K_A]) want = -270;
+	if (keystatus[K_Z]) want = 270;
+	hvel += (want-hvel)/6;
+	posz += hvel;
+	if (!deepwater(cursect)) top = 0x80000000;               // ya se ha salido: manda el suelo
+	if (posz < top) { posz = top; hvel = 0; }
+	else if (hvel < 0 && posz < top+(20<<4) && !keystatus[K_A]) hvel /= 2;
+	if (posz > globloz-eyeh) { posz = max(globloz-eyeh,posz-(48<<4)); hvel = 0; }
+	if (posz < globhiz+(16<<4)) { posz = globhiz+(16<<4); if (hvel < 0) hvel = 0; }
+	if (fvel|svel)
+	{
+		stepdist += labs(posx-ox)+labs(posy-oy);
+		if (stepdist > 700) { stepdist = 0; sndv((krand()&1) ? "SWIM1" : "SWIM2",3900L+(krand()%400),underwater ? 90L : 170L); }
+	}
+	return 1;
+}
+
 static void moveplayer(void)
 {
 	long xvect, yvect, doubvel, goalz, tz, ox, oy;
 
+	if (swim()) return;
 	// agacharse: los ojos bajan; al soltar Z solo se levanta si cabe
 	if (keystatus[K_Z] && health > 0) eyeh = max(eyeh-(40<<4),CROUCHEYE);
+	else if (deepwater(cursect) && health > 0) eyeh = max(eyeh-(40<<4),SWIMBODY);      // en el aire, sobre el agua: las piernas, encogidas
 	else if (eyeh < EYEHEIGHT && globloz-globhiz > EYEHEIGHT+(64<<4)) eyeh = min(eyeh+(40<<4),EYEHEIGHT);
 	doubvel = (runlock ^ (keystatus[K_LSHIFT]|keystatus[K_RSHIFT])) ? 4 : 2;
 	if (eyeh < EYEHEIGHT) doubvel = 1;
@@ -1312,6 +1490,18 @@ static void drawhud(void)
 	rotatesprite(x<<16,y<<16,65536L,0,pic,shade,0,2+16,0L,0L,xdim-1L,VIEWY2);
 	if (curweap == W_TESLA && teslabolt > 0 && health > 0) drawbolt(x+TESLAMX-WVX8,y+TESLAMY-WVY8-HUDDY,160,AIMROW);
 
+	// el oxígeno: una barra azul que se vuelve roja, mientras no esté llena
+	if (air < AIRMAX && health > 0)
+	{
+		long w = 100*air/AIRMAX;
+		drawtext(160,132,"OXÍGENO",(char)(air < AIRMAX/4 && (lockclock&32) ? 0 : 1),1);
+		for(i=0;i<5;i++)
+		{
+			drawline256(109L<<12,(142+i)<<12,212L<<12,(142+i)<<12,240);
+			if (w > 0) drawline256(110L<<12,(142+i)<<12,(110+w)<<12,(142+i)<<12,air < AIRMAX/4 ? 90 : i == 0 ? 157 : 152);
+		}
+	}
+
 	if (painflash > 0)
 		rotatesprite(160<<16,84<<16,40L<<16,0,REDFLASH,0,0,1+2,0L,0L,xdim-1L,VIEWY2);
 	if (health > 0)
@@ -1365,6 +1555,16 @@ static void drawhud(void)
 static void drawview(void)
 {
 	setears(posx,posy,(long)sintable[(ang+512)&2047]<<14,(long)sintable[ang&2047]<<14);
+	if (underwater)                       // bajo el agua: turbio, azulado y con vaivén
+	{
+		visibility = 1500;
+		drawrooms(posx,posy,posz,(short)((ang+(sintable[(totalclock*3)&2047]>>11))&2047),horiz+(sintable[(totalclock*4+600)&2047]>>12),cursect);
+		drawmasks();
+		rotatesprite(160<<16,84<<16,40L<<16,0,WATERTINT,0,0,1+2,0L,0L,xdim-1L,VIEWY2);
+		visibility = 512;
+		drawhud();
+		return;
+	}
 	drawrooms(posx,posy,posz,ang,horiz,cursect);
 	drawmasks();
 	drawhud();
@@ -1466,11 +1666,13 @@ static int startlevel(void)
 	outdoorlevel = (char)(!mapfile && outdoors[level]);
 	levelsound();
 	stepdist = 0;
+	air = AIRMAX; swimming = underwater = leaping = wetmsg = 0;
 	return 0;
 }
 
 static void respawn(void)
 {
+	air = AIRMAX; swimming = underwater = leaping = 0;
 	posx = startx; posy = starty; posz = startz; ang = startang; cursect = startsect;
 	eyeh = EYEHEIGHT;
 	horiz = 100; hvel = 0; health = 100; deadtime = 0; reloadtime = firetime = 0; raise = 12;
@@ -1572,6 +1774,7 @@ static int loadgame(long n)
 	level = h.level;
 	levelname = levelnames[level];
 	fvel = svel = avel = 0; stepdist = 0;
+	air = AIRMAX; swimming = underwater = leaping = 0;
 	if (teslaon) { stopsound("TESLA"); teslaon = 0; }
 	outdoorlevel = outdoors[level];
 	levelsound();
@@ -1762,8 +1965,6 @@ static int pausemenu(void)
 }
 
 // devuelve 1 si se completa el nivel, 0 si se acaban las vidas, -1 si se abandona
-static char skipped;                // se ha saltado al final con F: no cuenta para el récord
-
 static int playlevel(void)
 {
 	long k;
@@ -1786,6 +1987,7 @@ static int playlevel(void)
 			if (teslaon && !teslashot) { stopsound("TESLA"); teslaon = 0; }
 			if (teslabolt > 0 && !teslashot) teslabolt--;
 			moveplayer();
+			breathe();
 			doanims(); doors(); doenemies(); doprojectiles(); doeffects(); pickups(); doreload();
 			if (health > 0) checksecret();
 			if (devmode) for(k=0;k<NUMAMMO;k++) ammov[k] = ammomax[k];
@@ -1807,12 +2009,6 @@ static int playlevel(void)
 			if (k == K_A) jumpreq = 1;
 			if (k == K_CAPS) { runlock ^= 1; setmessage(runlock ? "CORRER: SIEMPRE" : "CORRER: CON MAYÚSCULAS"); }
 			if (k >= 2 && k <= 10) selectweapon(slotweap[k-1]);   // teclas 1 a 9
-			if (k == K_F && !mapfile)       // PROVISIONAL: F salta al final del juego (para verlo sin jugarlo)
-			{
-				if (teslaon) { stopsound("TESLA"); teslaon = 0; }
-				level = NUMLEVELS-1; skipped = 1;
-				return 1;
-			}
 			if (k == K_ESC)
 			{
 				if (pausemenu() < 0) return -1;
@@ -2025,8 +2221,7 @@ static void playgame(long loadslot)      // loadslot >= 0: empieza cargando esa 
 		doubletime = 0;
 	}
 	stopsong();
-	if (score > record && !skipped) { record = score; saverecord(); }
-	skipped = 0;
+	if (score > record) { record = score; saverecord(); }
 }
 
 static long titleload = -1;         // la partida que se ha elegido cargar desde el título
@@ -2063,7 +2258,7 @@ main(short int argc, char **argv)
 	pskybits = 2;                         // el cielo: cuatro teselas seguidas (SKY..SKY3) dan la vuelta
 	for(k=0;k<4;k++) pskyoff[k] = (short)k;
 	edroppic[0] = AMMO_BOLTS; edroppic[1] = AMMO_BULLETS; edroppic[2] = AMMO_SHELLS;
-	edroppic[3] = AMMO_BULLETS; edroppic[4] = AMMO_TNT; edroppic[5] = AMMO_ROCKETS; edroppic[6] = AMMO_ROCKETS;
+	edroppic[3] = AMMO_BULLETS; edroppic[4] = AMMO_TNT; edroppic[5] = AMMO_ROCKETS; edroppic[6] = AMMO_ROCKETS; edroppic[7] = AMMO_BOLTS;
 	initkeys();
 	inittimer();
 	initsb(1,0,22050L,1,1,60,1);     // calidad alta: interpola (sin el siseo áspero del remuestreo)

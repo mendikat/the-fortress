@@ -33,6 +33,19 @@ public sealed class GridMap
     {
         for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) Cells[x, y] = c;
     }
+    readonly List<(int x0, int y0, int x1, int y1, int level)> pools = new();
+    /// <summary>Inunda el rectángulo hasta level: se llena de agua toda sala cuyo suelo quede por debajo.</summary>
+    public void Flood(int x0, int y0, int x1, int y1, int level) => pools.Add((x0, y0, x1, y1, level));
+    /// <summary>La altura del agua en la celda, o int.MinValue si está seca.</summary>
+    public int WaterAt(int x, int y)
+    {
+        if (x < 0 || y < 0 || x >= W || y >= H || Cells[x, y] == '#') return int.MinValue;
+        foreach (var p in pools) if (x >= p.x0 && x <= p.x1 && y >= p.y0 && y <= p.y1 && Rooms[Cells[x, y]].Floor < p.level) return p.level;
+        return int.MinValue;
+    }
+    public const int Deep = 300;                                      // desde aquí se nada (SWIMDEPTH en FORT.C); con menos, se vadea
+    public bool DeepAt(int x, int y) { int l = WaterAt(x, y); return l != int.MinValue && l - Rooms[Cells[x, y]].Floor >= Deep; }
+
     public void Put(int x, int y, char kind, int ang = 0) => Objects.Add(new MapObject(x, y, kind, ang));
 
     // ------------------------------------------------------------------ ayudas para trazar niveles
@@ -246,7 +259,10 @@ public sealed class GridMap
             w.Write((sbyte)d.Shade); w.Write((byte)0); w.Write((byte)0); w.Write((byte)0);
             w.Write((byte)d.Visibility); w.Write((byte)0);
             short lotag = d.Kind switch { RoomKind.Door => 1, RoomKind.ExitDoor => 2, RoomKind.Exit => 3, RoomKind.SecretDoor => 4, RoomKind.Secret => 5, _ => 0 };
-            w.Write(lotag); w.Write((short)(d.Kind is RoomKind.Door or RoomKind.ExitDoor or RoomKind.SecretDoor ? d.Ceil - d.Floor : 0)); w.Write((short)0);
+            w.Write(lotag); w.Write((short)(d.Kind is RoomKind.Door or RoomKind.ExitDoor or RoomKind.SecretDoor ? d.Ceil - d.Floor : 0));
+            int water = WaterAt(s.CellsIn[0].x, s.CellsIn[0].y);
+            if (s.CellsIn.Any(c => WaterAt(c.x, c.y) != water)) throw new Exception($"Una sala a medio inundar: '{d.Key}' {s.CellsIn[0]}");
+            w.Write((short)(water == int.MinValue ? 0 : water - d.Floor));                       // extra: la profundidad del agua
         }
 
         w.Write((short)nw);
@@ -302,6 +318,9 @@ public sealed class GridMap
                     int type = "ghjloq".IndexOf(o.Kind);
                     pic = Sprites.EnemyNames[type]; cstat = 1 | 256; statnum = 1; rep = (byte)(type == 5 ? 31 : 28); lotag = (short)type; break;
                 }
+                case 'z':   // piraña: a media agua
+                    if (!DeepAt(o.X, o.Y)) throw new Exception($"Piraña en seco: {o.X},{o.Y}");
+                    pic = "PIRANHA"; cstat = 256; statnum = 1; rep = 20; clip = 16; lotag = 7; z -= (WaterAt(o.X, o.Y) - d.Floor) * 8; break;
                 case 'c': pic = "CHEST"; cstat = 1; statnum = 2; lotag = 1; clip = 24; rep = 22; break;
                 case 'm': pic = "POTION"; statnum = 3; lotag = 1; break;
                 case 'a': pic = "AMMO_BOLTS"; statnum = 3; lotag = 20; rep = 15; break;
@@ -361,10 +380,29 @@ public sealed class GridMap
             sw.Write(lotag); sw.Write((short)0); sw.Write((short)0);
             spr.Add(sm.ToArray());
         }
+        // la superficie del agua: sprites tumbados y translúcidos, en cuadros de 4, 2 o 1 celdas
+        var wet = new bool[W, H];
+        for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) wet[x, y] = WaterAt(x, y) != int.MinValue && Rooms[Cells[x, y]].Ceil > WaterAt(x, y);
+        int sheets = 0;
+        foreach (var (k, pic) in new[] { (4, "WATER"), (2, "WATERM"), (1, "WATERS") })
+            for (int y = 0; y + k <= H; y++) for (int x = 0; x + k <= W; x++)
+                {
+                    bool ok = true; int lev = WaterAt(x, y);
+                    for (int i = 0; i < k * k && ok; i++) ok = wet[x + i % k, y + i / k] && WaterAt(x + i % k, y + i / k) == lev;
+                    if (!ok) continue;
+                    for (int i = 0; i < k * k; i++) wet[x + i % k, y + i / k] = false;
+                    using var sm = new MemoryStream(); using var sw = new BinaryWriter(sm);
+                    int cx = x + k / 2, cy = y + k / 2; var d = Rooms[Cells[cx, cy]];
+                    sw.Write(x * CELL + k * CELL / 2); sw.Write(y * CELL + k * CELL / 2); sw.Write(-lev * 16);
+                    sw.Write((short)(32 | 2)); sw.Write((short)T(pic)); sw.Write((sbyte)Math.Max(d.Shade - 6, 0)); sw.Write((byte)0); sw.Write((byte)0); sw.Write((byte)0);
+                    sw.Write((byte)32); sw.Write((byte)32); sw.Write((sbyte)0); sw.Write((sbyte)0); sw.Write((short)Reg(cx, cy)); sw.Write((short)4);
+                    for (int i = 0; i < 8; i++) sw.Write((short)(i == 1 ? -1 : 0));
+                    spr.Add(sm.ToArray()); sheets++;
+                }
         w.Write((short)spr.Count);
         foreach (var b in spr) w.Write(b);
 
-        report = $"{sectors.Count} sectores, {nw} paredes, {spr.Count} sprites" + (unmatched > 0 ? $", {unmatched} paredes sin pareja (!)" : "");
+        report = $"{sectors.Count} sectores, {nw} paredes, {spr.Count} sprites" + (sheets > 0 ? $", {sheets} de agua, {Objects.Count(o => o.Kind == 'z')} pirañas" : "") + (unmatched > 0 ? $", {unmatched} paredes sin pareja (!)" : "");
         return ms.ToArray();
     }
 
@@ -377,7 +415,6 @@ public sealed class GridMap
     {
         var problems = new List<string>();
         RoomDef? D(int x, int y) => x < 0 || y < 0 || x >= W || y >= H || Cells[x, y] == '#' ? null : Rooms[Cells[x, y]];
-        int Ceil(RoomDef d) => d.Ceil;
         var solid = Solids();                                         // a un mueble se llega, pero no se pasa por él
         var seen = new bool[W, H];
         var q = new Queue<(int, int)>();
@@ -392,8 +429,7 @@ public sealed class GridMap
                 var b = D(nx, ny);
                 if (b == null || seen[nx, ny]) continue;
                 if ((a.Kind == RoomKind.Bars) != (b.Kind == RoomKind.Bars) && Cells[x, y] != Cells[nx, ny]) continue;
-                if (b.Floor - a.Floor > 80) continue;
-                if (Math.Min(Ceil(a), Ceil(b)) - Math.Max(a.Floor, b.Floor) < 480) continue;
+                if (!Step(x, y, nx, ny, 80, 480)) continue;
                 seen[nx, ny] = true; if (!solid.ContainsKey((nx, ny))) q.Enqueue((nx, ny));
             }
         }
@@ -406,8 +442,7 @@ public sealed class GridMap
             var a = D(x, y); var b = D(nx, ny);
             if (a == null || b == null) return false;
             if ((a.Kind == RoomKind.Bars) != (b.Kind == RoomKind.Bars) && Cells[x, y] != Cells[nx, ny]) return false;
-            if (b.Floor - a.Floor > 80) return false;
-            return Math.Min(Ceil(a), Ceil(b)) - Math.Max(a.Floor, b.Floor) >= 480;
+            return Step(x, y, nx, ny, 80, 480);
         }
         var back = new bool[W, H];
         for (int y = 0; y < H; y++) for (int x = 0; x < W; x++)
@@ -454,6 +489,17 @@ public sealed class GridMap
         return problems;
     }
 
+    /// <summary>¿Cabe y llega uno de una celda a la de al lado? Nadando se sube y se baja lo que haga falta, y del agua se sale a una orilla de hasta 80.</summary>
+    bool Step(int x, int y, int nx, int ny, int climb, int head, int boost = 0)
+    {
+        var a = Rooms[Cells[x, y]]; var b = Rooms[Cells[nx, ny]];
+        bool wa = DeepAt(x, y), wb = DeepAt(nx, ny);
+        int roof = Math.Min(a.Ceil, b.Ceil), room = roof - Math.Max(a.Floor, b.Floor);
+        if (wa && wb) return room >= 340;                                                       // buceando
+        if (wa) return roof - Math.Max(WaterAt(x, y), b.Floor) >= Math.Min(head, 400) && b.Floor - WaterAt(x, y) <= (climb >= JumpMax ? climb : 80);
+        return b.Floor - a.Floor - boost <= climb && room >= head;
+    }
+
     // lo que se sube saltando (JUMPVEL en FORT.C): 221 del salto + 96 del escalón; encogiendo las piernas en el aire, 216 más
     const int JumpClimb = 221 + 96, JumpMax = JumpClimb + 216;
 
@@ -479,7 +525,7 @@ public sealed class GridMap
             var a = D(x, y); var b = D(nx, ny);
             if (a == null || b == null || a.Parapet != b.Parapet) return false;
             if ((a.Kind == RoomKind.Bars) != (b.Kind == RoomKind.Bars) && Cells[x, y] != Cells[nx, ny]) return false;
-            return b.Floor - a.Floor - (climb > JumpClimb ? Up(x, y, climb) : 0) <= climb && Math.Min(a.Ceil, b.Ceil) - Math.Max(a.Floor, b.Floor) >= head;
+            return Step(x, y, nx, ny, climb, head, climb > JumpClimb ? Up(x, y, climb) : 0);
         }
         bool[,] Flood(IEnumerable<(int, int)> from, bool back, int climb, int head, bool gate)
         {

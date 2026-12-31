@@ -97,6 +97,7 @@ foreach (char ch in Ui.FontChars) { art.Add(ci == 0 ? "FONTW" : "FONTW_" + ci, U
 Ending.Build(art, outDir);
 MenuArt.Build(art);
 Decor.Build(art);
+Water.Build(art);
 
 art.WriteArt(Path.Combine(run, "TILES000.ART"));
 art.WriteNames(Path.Combine(game, "TILES.H"));
@@ -142,6 +143,7 @@ static void ExtractFromGroup(string grp, string name, string dst)
 static class Levels
 {
     const string Ash = "WALL_ASHLAR", Flag = "FLOOR_FLAG";
+    static char Cells(GridMap m, int x, int y) => m.Cells[x, y];
     static void Many(GridMap m, char kind, params (int x, int y)[] at) { foreach (var (x, y) in at) m.Put(x, y, kind); }
 
     /// <summary>Nivel 1: las mazmorras. Dos bloques de celdas, cuerpo de guardia, sala de torturas, sala del pozo, cisterna y catacumbas.</summary>
@@ -171,6 +173,9 @@ static class Levels
         m.Room(new('R', -640, 128, "WALL_ASHLAR_MOSS", Flag, "CEIL_VAULT", 12));                  // cripta grande
         m.Room(new('K', 0, 1280, "WALL_RUBBLE", Flag, "CEIL_VAULT", 8));                          // repisa alrededor del pozo
         m.Room(new('P', -512, 1280, "WALL_RUBBLE_MOSS", "FLOOR_DIRT", "CEIL_VAULT", 14));         // el fondo del pozo
+        m.Room(new('I', -1800, 640, "WALL_RUBBLE_MOSS", "FLOOR_MUD", "CEIL_VAULT", 13));         // el aljibe, en medio de la cisterna
+        m.Room(new('i', -1800, -1350, "WALL_RUBBLE_MOSS", "FLOOR_MUD", "CEIL_VAULT", 15));        // cloaca: un túnel bajo el agua...
+        m.Room(new('U', -1800, -240, "WALL_ASHLAR_MOSS", "FLOOR_MUD", "CEIL_VAULT", 13, RoomKind.Secret));   // ...hasta una cámara con aire
         m.Room(new('B', 0, 1280, "WALL_RUBBLE", "FLOOR_PLANKS", "CEIL_VAULT", 10));               // puente de tablas
         m.Room(new('J', 0, 640, "WALL_BRICK", Flag, "CEIL_BEAMS", 6));                            // cocina de la guardia
         m.Paint(0, 0,
@@ -225,6 +230,9 @@ static class Levels
             "#RRRRRRRRRRRR",
             "#RRRRRRRRRRRR",
             "#RRRRRRRRRRRR");
+        for (int y = 40; y <= 46; y++) for (int x = 21; x <= 37; x++) if (Cells(m, x, y) != '#') m.Fill(x, y, x, y, 'I');
+        m.Fill(18, 47, 37, 50, 'I'); m.Fill(38, 49, 42, 50, 'i'); m.Fill(43, 48, 54, 50, 'U');
+        m.Flood(18, 40, 54, 50, -432);
         // escaleras: de la sala abovedada a la cisterna, de la cisterna a las catacumbas y la del fondo del pozo
         m.StairsAt('a', 0, -1, -320, 64, f => f + 704, "WALL_RUBBLE", Flag, "CEIL_VAULT", 9);
         m.StairsAt('f', 1, 0, -592, 48, f => f + 640, "WALL_RUBBLE", "FLOOR_DIRT", "CEIL_VAULT", 13);
@@ -238,10 +246,12 @@ static class Levels
         foreach (var (k, x, y) in new[] {
             ('g', 10, 9), ('g', 20, 6), ('h', 27, 12), ('h', 24, 8), ('g', 38, 10), ('h', 44, 9),
             ('j', 55, 10), ('g', 51, 13), ('h', 60, 5), ('g', 18, 21), ('g', 33, 31), ('j', 26, 26), ('h', 22, 30), ('l', 34, 21),
-            ('g', 6, 22), ('h', 11, 29), ('g', 20, 39), ('o', 38, 45), ('g', 30, 43), ('h', 28, 39),
+            ('g', 6, 22), ('h', 11, 29), ('g', 20, 39), ('o', 38, 45), ('g', 32, 39), ('h', 28, 39),
             ('g', 2, 37), ('g', 8, 41), ('j', 6, 37), ('g', 3, 48), ('h', 10, 50),
             ('l', 45, 19), ('g', 55, 30), ('h', 47, 25), ('g', 44, 24), ('g', 52, 22), ('j', 62, 23), ('h', 66, 29), ('g', 60, 31) })
             m.Put(x, y, k, 512);
+        Many(m, 'z', (23, 42), (31, 41), (36, 46), (27, 45), (21, 49), (31, 49));                  // pirañas
+        m.Put(53, 48, 's'); m.Put(53, 50, 'k'); m.Put(50, 48, 'T'); m.Put(48, 50, 'C');            // el botín de la cloaca
         Many(m, 'k', (28, 5), (39, 46));   // botiquines (+75), pocos
         Many(m, 'm', (14, 10), (50, 12), (34, 32), (11, 48), (67, 21), (56, 33));   // pociones (+50), lo habitual
         Many(m, 'm', (3, 11), (8, 38));
@@ -483,9 +493,10 @@ static class Levels
         m.Room(new('j', 96, 2048, Ash, Flag, "SKY", 10, Sky: true));
         m.Fill(44, 24, 45, 25, 'j');
         // el foso, el puente y la barbacana
-        m.Room(new('o', -160, 2048, Ash, "FLOOR_MUD", "SKY", 12, Sky: true));
+        m.Room(new('o', -1500, 2048, "WALL_ASHLAR_MOSS", "FLOOR_MUD", "SKY", 13, Sky: true)); m.Flood(1, 31, 78, 38, -64);
         m.Room(new('k', 0, 2048, Ash, "FLOOR_PLANKS", "SKY", 10, Sky: true));
         m.Fill(1, 31, 78, 34, 'o'); m.Fill(22, 31, 25, 34, 'k');
+        m.Fill(1, 35, 17, 38, 'o'); m.Fill(30, 35, 36, 38, 'o'); m.Fill(45, 35, 78, 38, 'o');       // hacia el campo se ensancha
         // peldaños para salir del foso, a los dos lados del puente
         m.Stairs(20, 31, 21, 34, 1, 0, -160, 53, f => 2048, Ash, "FLOOR_MUD", "SKY", 11, sky: true);
         m.Stairs(26, 31, 27, 34, -1, 0, -160, 53, f => 2048, Ash, "FLOOR_MUD", "SKY", 11, sky: true);
@@ -493,9 +504,9 @@ static class Levels
         m.Room(new('X', 0, 896, "DOORFRAME", Flag, "DOORFRAME", 2, RoomKind.ExitDoor));
         m.Room(new('E', 0, 896, Ash, "FLOOR_GRASS", "CEIL_VAULT", 0, RoomKind.Exit));
         m.Fill(22, 35, 25, 36, 'v'); m.Fill(22, 37, 25, 37, 'X'); m.Fill(20, 38, 27, 38, 'E');
-        // zona secreta: un túnel en la pared del foso
-        m.Room(new('Q', -160, 320, Ash, "FLOOR_MUD", "CEIL_VAULT", 12, RoomKind.SecretDoor));
-        m.Room(new('Z', -160, 416, "WALL_RUBBLE_MOSS", "FLOOR_MUD", "CEIL_VAULT", 14, RoomKind.Secret));
+        // zona secreta: un túnel en la pared del foso, bajo el agua
+        m.Room(new('Q', -1500, -900, Ash, "FLOOR_MUD", "CEIL_VAULT", 12, RoomKind.SecretDoor));
+        m.Room(new('Z', -1500, 416, "WALL_RUBBLE_MOSS", "FLOOR_MUD", "CEIL_VAULT", 14, RoomKind.Secret));
         m.Fill(40, 35, 41, 35, 'Q'); m.Fill(38, 36, 43, 38, 'Z');
 
         m.Start = (4, 14, 0);
@@ -505,6 +516,7 @@ static class Levels
             ('g', 10, 20), ('h', 20, 24), ('h', 26, 19), ('j', 38, 19), ('g', 14, 29), ('l', 46, 20), ('h', 66, 22), ('j', 70, 28), ('o', 58, 18), ('q', 24, 29),
             ('j', 33, 23), ('h', 35, 26), ('g', 6, 27), ('j', 54, 22), ('h', 59, 23), ('l', 57, 27), ('h', 23, 32), ('o', 40, 23) })
             m.Put(x, y, k, 1024);
+        Many(m, 'z', (5, 32), (12, 36), (32, 34), (44, 33), (52, 36), (62, 33), (72, 36), (39, 36));         // pirañas en el foso
         Many(m, 'k', (35, 27), (54, 27));   // botiquines (+75), pocos
         Many(m, 'm', (5, 29), (45, 29), (24, 15), (77, 29));   // pociones (+50), lo habitual
         m.Put(39, 37, 's'); m.Put(42, 37, 'x'); m.Put(64, 14, 's');
@@ -517,7 +529,7 @@ static class Levels
         m.Put(61, 22, '8');
         Many(m, 'e', (18, 15), (35, 22), (71, 15));
         Many(m, 'r', (18, 22), (19, 22), (37, 22), (2, 2), (3, 2), (40, 10), (8, 2), (61, 28));
-        Many(m, 't', (2, 26), (8, 26), (31, 22), (37, 28), (11, 26), (28, 22), (28, 27), (21, 34), (26, 34), (38, 36), (49, 22), (49, 27), (52, 21), (61, 21));
+        Many(m, 't', (2, 26), (8, 26), (31, 22), (37, 28), (11, 26), (28, 22), (28, 27), (21, 34), (26, 34), (49, 22), (49, 27), (52, 21), (61, 21));
         Many(m, 'b', (43, 38));
         return m;
     }
@@ -675,7 +687,7 @@ static class Levels
         var m = new GridMap(80, 50);
         m.Room(new('G', 0, 640, Cave, "FLOOR_DIRT", "CEIL_BEAMS", 12));
         m.Room(new('V', 0, 1792, Cave, "FLOOR_DIRT", "CEIL_VAULT", 10));
-        m.Room(new('P', -512, 1792, Cave, "FLOOR_MUD", "CEIL_VAULT", 18));
+        m.Room(new('P', -2000, 1792, Cave, "FLOOR_MUD", "CEIL_VAULT", 15)); m.Flood(32, 13, 56, 37, -472);   // el lago
         m.Room(new('B', 0, 1792, Cave, "FLOOR_PLANKS", "CEIL_VAULT", 10));
         m.Room(new('U', 512, 1792, Cave, "FLOOR_PLANKS", "CEIL_VAULT", 8));
         m.Room(new('g', 512, 1152, Cave, "FLOOR_DIRT", "CEIL_BEAMS", 10));
@@ -691,10 +703,10 @@ static class Levels
         m.Fill(2, 20, 11, 27, 'G'); m.Fill(12, 22, 25, 23, 'G');
         m.Fill(6, 19, 7, 19, 'Q'); m.Fill(4, 14, 9, 18, 'Z');
         // la caverna: el abismo, el puente y la rampa que sube del fondo
-        m.Fill(26, 8, 62, 40, 'V'); m.Fill(36, 14, 52, 34, 'P'); m.Fill(36, 23, 52, 24, 'B');
-        m.Stairs(45, 31, 52, 32, 1, 0, -512, 64, f => 1792, Cave, "FLOOR_DIRT", "CEIL_VAULT", 14);
-        m.Stairs(36, 15, 43, 16, -1, 0, -512, 64, f => 1792, Cave, "FLOOR_DIRT", "CEIL_VAULT", 14);   // y otra en la mitad norte del abismo
-        foreach (var (x, y) in new[] { (30, 30), (31, 30), (58, 16), (58, 17), (30, 36), (57, 36) }) m.Fill(x, y, x, y, '#');
+        m.Fill(26, 8, 62, 40, 'V'); m.Fill(32, 13, 56, 37, 'P'); m.Fill(32, 23, 56, 24, 'B');
+        m.Stairs(49, 32, 56, 33, 1, 0, -512, 64, f => 1792, Cave, "FLOOR_DIRT", "CEIL_VAULT", 14);
+        m.Stairs(32, 15, 39, 16, -1, 0, -512, 64, f => 1792, Cave, "FLOOR_DIRT", "CEIL_VAULT", 14);   // y otra en la mitad norte del abismo
+        foreach (var (x, y) in new[] { (30, 30), (31, 30), (58, 16), (58, 17), (30, 36), (58, 36) }) m.Fill(x, y, x, y, '#');
         // repisa alta al norte, con su escalera; sigue por una galería alta y baja a la fragua
         m.Fill(26, 8, 62, 10, 'U');
         m.Stairs(28, 11, 29, 18, 0, -1, 0, 64, f => 1792, Cave, "FLOOR_PLANKS", "CEIL_VAULT", 9);
@@ -711,9 +723,9 @@ static class Levels
         Many(m, 'c', (40, 29), (60, 9), (37, 47), (75, 37));
         foreach (var (k, x, y) in new[] {
             ('h', 20, 22), ('g', 24, 23),
-            ('h', 30, 13), ('j', 32, 25), ('g', 28, 38), ('l', 56, 20), ('h', 58, 28), ('j', 55, 38), ('g', 34, 33),
+            ('h', 30, 13), ('j', 30, 25), ('g', 28, 38), ('l', 59, 20), ('h', 58, 28), ('j', 55, 39), ('g', 29, 33),
             ('o', 40, 9), ('l', 50, 9), ('h', 34, 9), ('q', 58, 9), ('o', 46, 9),
-            ('g', 40, 18), ('g', 48, 28), ('j', 44, 16),
+            ('g', 30, 20), ('g', 58, 32), ('j', 44, 12),
             ('h', 68, 9), ('g', 73, 15), ('j', 70, 31), ('l', 76, 34), ('h', 68, 38), ('q', 72, 36), ('o', 77, 30),
             ('g', 26, 47), ('h', 33, 46), ('j', 39, 47) })
             m.Put(x, y, k, 0);
@@ -723,6 +735,7 @@ static class Levels
         Many(m, 'R', (62, 8), (78, 29), (42, 31));
         Many(m, 'T', (55, 9), (25, 47));
         Many(m, 'e', (61, 12), (37, 31), (67, 40), (73, 12));
+        Many(m, 'z', (42, 20), (47, 17), (53, 20), (36, 28), (45, 29), (52, 28), (40, 35));                  // pirañas
         Many(m, 'k', (62, 24));   // botiquines (+75), pocos
         Many(m, 'm', (2, 27), (27, 14), (77, 40), (40, 33), (32, 48));   // pociones (+50), lo habitual
         m.Put(5, 15, 's'); m.Put(8, 17, 'x'); m.Put(5, 17, 'k');
