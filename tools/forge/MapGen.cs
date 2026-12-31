@@ -1,0 +1,467 @@
+namespace Forge;
+
+public enum RoomKind { Normal, Door, Bars, ExitDoor, Exit, SecretDoor, Secret }
+
+/// <summary>Tipo de sala: alturas en unidades del plano (el motor multiplica la z por 16).</summary>
+public sealed record RoomDef(char Key, int Floor, int Ceil, string Wall, string FloorTex, string CeilTex, int Shade,
+    RoomKind Kind = RoomKind.Normal, bool Sky = false, int Visibility = 0);
+
+public sealed record MapObject(int X, int Y, char Kind, int Ang = 0);
+
+/// <summary>
+/// Un mapa por celdas (CELL unidades): cada celda tiene una letra de sala o '#' (roca).
+/// Las celdas contiguas con la misma letra forman un sector.
+/// </summary>
+public sealed class GridMap
+{
+    public const int CELL = 256;
+    public readonly int W, H;
+    public readonly char[,] Cells;
+    public readonly Dictionary<char, RoomDef> Rooms = new();
+    public readonly List<MapObject> Objects = new();
+    public (int x, int y, int ang) Start;
+
+    public GridMap(int w, int h)
+    {
+        W = w; H = h; Cells = new char[w, h];
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) Cells[x, y] = '#';
+    }
+
+    public void Room(RoomDef d) => Rooms[d.Key] = d;
+    public void Fill(int x0, int y0, int x1, int y1, char c)
+    {
+        for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) Cells[x, y] = c;
+    }
+    public void Put(int x, int y, char kind, int ang = 0) => Objects.Add(new MapObject(x, y, kind, ang));
+
+    // ------------------------------------------------------------------ ayudas para trazar niveles
+
+    /// <summary>Dibuja filas de texto desde (x0, y0): cada carácter es una sala ('#' roca); '.' deja la celda como estaba.</summary>
+    public void Paint(int x0, int y0, params string[] rows)
+    {
+        for (int r = 0; r < rows.Length; r++)
+            for (int c = 0; c < rows[r].Length; c++)
+            {
+                char ch = rows[r][c];
+                if (ch == '.') continue;
+                int x = x0 + c, y = y0 + r;
+                if (x < 0 || y < 0 || x >= W || y >= H) throw new Exception($"Paint fuera del mapa: {x},{y}");
+                Cells[x, y] = ch == ' ' ? '#' : ch;
+            }
+    }
+
+    /// <summary>
+    /// Convierte en escalera todas las celdas marcadas con la letra mark: sube en la dirección (dx, dy);
+    /// el peldaño más bajo tiene el suelo low y cada uno sube step.
+    /// </summary>
+    public void StairsAt(char mark, int dx, int dy, int low, int step, Func<int, int> ceilOf, string wall, string floorTex, string ceilTex, int shade, bool sky = false)
+    {
+        int x0 = W, y0 = H, x1 = -1, y1 = -1;
+        for (int y = 0; y < H; y++) for (int x = 0; x < W; x++)
+                if (Cells[x, y] == mark) { x0 = Math.Min(x0, x); y0 = Math.Min(y0, y); x1 = Math.Max(x1, x); y1 = Math.Max(y1, y); }
+        if (x1 < 0) throw new Exception("No hay escalera " + mark);
+        Stairs(x0, y0, x1, y1, dx, dy, low - step, step, ceilOf, wall, floorTex, ceilTex, shade, sky);
+    }
+
+    char nextKey = '\u0100';
+    readonly Dictionary<RoomDef, char> auto = new();
+
+    /// <summary>Una sala sin letra propia (peldaños, almenas...): la misma definición da la misma letra.</summary>
+    public char Def(int floor, int ceil, string wall, string floorTex, string ceilTex, int shade, RoomKind kind = RoomKind.Normal, bool sky = false)
+    {
+        var d = new RoomDef('\0', floor, ceil, wall, floorTex, ceilTex, shade, kind, sky);
+        if (auto.TryGetValue(d, out var c)) return c;
+        c = nextKey++;
+        auto[d] = c;
+        Room(d with { Key = c });
+        return c;
+    }
+
+    /// <summary>
+    /// Escalera en el rectángulo: sube un peldaño (step) por cada fila o columna en la dirección (dx, dy),
+    /// empezando en from + step. ceilOf da el techo de cada peldaño a partir de su suelo.
+    /// </summary>
+    public void Stairs(int x0, int y0, int x1, int y1, int dx, int dy, int from, int step, Func<int, int> ceilOf,
+                       string wall, string floorTex, string ceilTex, int shade, bool sky = false)
+    {
+        int n = dx != 0 ? x1 - x0 + 1 : y1 - y0 + 1;
+        for (int i = 0; i < n; i++)
+        {
+            int f = from + step * (i + 1);
+            char c = Def(f, ceilOf(f), wall, floorTex, ceilTex, shade, sky: sky);
+            if (dx > 0) Fill(x0 + i, y0, x0 + i, y1, c);
+            else if (dx < 0) Fill(x1 - i, y0, x1 - i, y1, c);
+            else if (dy > 0) Fill(x0, y0 + i, x1, y0 + i, c);
+            else Fill(x0, y1 - i, x1, y1 - i, c);
+        }
+    }
+
+    /// <summary>Almenas sobre un adarve de suelo floor: pretil (floor+224) y merlones (floor+512) alternos.</summary>
+    public void Crenel(int x0, int y0, int x1, int y1, int floor, int shade, bool allMerlons = false, int skyCeil = 2048)
+    {
+        char lo = Def(floor + 224, skyCeil, "WALL_ASHLAR", "FLOOR_FLAG", "SKY", shade, sky: true);
+        char hi = Def(floor + 512, skyCeil, "WALL_ASHLAR", "FLOOR_FLAG", "SKY", shade, sky: true);
+        for (int y = y0; y <= y1; y++)
+            for (int x = x0; x <= x1; x++)
+                Cells[x, y] = allMerlons || ((x + y) & 1) == 0 ? hi : lo;
+    }
+
+    // ------------------------------------------------------------------ compilación
+
+    sealed class Sector
+    {
+        public RoomDef Def = null!;
+        public List<(int x, int y)> CellsIn = new();
+        public List<List<Edge>> Loops = new();
+        public int FirstWall;
+    }
+
+    sealed class Edge
+    {
+        public int X0, Y0, X1, Y1;   // en celdas
+        public int Neighbor;         // sector del otro lado, -1 roca
+        public int Index;            // pared asignada
+    }
+
+    public byte[] Compile(Art art, out string report)
+    {
+        int[,] region = new int[W, H];
+        for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) region[x, y] = -1;
+        var sectors = new List<Sector>();
+        for (int y = 0; y < H; y++)
+            for (int x = 0; x < W; x++)
+            {
+                char c = Cells[x, y];
+                if (c == '#' || region[x, y] >= 0) continue;
+                if (!Rooms.TryGetValue(c, out var def)) throw new Exception($"Letra sin sala: '{c}' en {x},{y}");
+                var s = new Sector { Def = def };
+                int id = sectors.Count; sectors.Add(s);
+                var q = new Queue<(int, int)>(); q.Enqueue((x, y)); region[x, y] = id;
+                while (q.Count > 0)
+                {
+                    var (cx, cy) = q.Dequeue(); s.CellsIn.Add((cx, cy));
+                    foreach (var (dx, dy) in new[] { (1, 0), (-1, 0), (0, 1), (0, -1) })
+                    {
+                        int nx = cx + dx, ny = cy + dy;
+                        if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+                        if (region[nx, ny] >= 0 || Cells[nx, ny] != c) continue;
+                        region[nx, ny] = id; q.Enqueue((nx, ny));
+                    }
+                }
+            }
+        int Reg(int x, int y) => x < 0 || y < 0 || x >= W || y >= H ? -1 : region[x, y];
+
+        // aristas de borde con el interior a la derecha (y hacia abajo)
+        for (int si = 0; si < sectors.Count; si++)
+        {
+            var s = sectors[si];
+            var edges = new List<Edge>();
+            foreach (var (x, y) in s.CellsIn)
+            {
+                if (Reg(x, y - 1) != si) edges.Add(new Edge { X0 = x, Y0 = y, X1 = x + 1, Y1 = y, Neighbor = Reg(x, y - 1) });
+                if (Reg(x + 1, y) != si) edges.Add(new Edge { X0 = x + 1, Y0 = y, X1 = x + 1, Y1 = y + 1, Neighbor = Reg(x + 1, y) });
+                if (Reg(x, y + 1) != si) edges.Add(new Edge { X0 = x + 1, Y0 = y + 1, X1 = x, Y1 = y + 1, Neighbor = Reg(x, y + 1) });
+                if (Reg(x - 1, y) != si) edges.Add(new Edge { X0 = x, Y0 = y + 1, X1 = x, Y1 = y, Neighbor = Reg(x - 1, y) });
+            }
+            // encadenar: en un vértice con dos salidas se gira primero a la derecha
+            var from = edges.GroupBy(e => (e.X0, e.Y0)).ToDictionary(g => g.Key, g => g.ToList());
+            var used = new HashSet<Edge>();
+            foreach (var e0 in edges)
+            {
+                if (used.Contains(e0)) continue;
+                var loop = new List<Edge>();
+                var e = e0;
+                while (true)
+                {
+                    used.Add(e); loop.Add(e);
+                    var outs = from[(e.X1, e.Y1)].Where(o => !used.Contains(o)).ToList();
+                    if (outs.Count == 0) break;
+                    int dx = e.X1 - e.X0, dy = e.Y1 - e.Y0;
+                    Edge? pick = null; int best = 9;
+                    foreach (var o in outs)
+                    {
+                        int ox = o.X1 - o.X0, oy = o.Y1 - o.Y0;
+                        int cross = dx * oy - dy * ox;   // >0: gira a la derecha (y abajo)
+                        int rank = cross > 0 ? 0 : cross == 0 ? 1 : 2;
+                        if (rank < best) { best = rank; pick = o; }
+                    }
+                    e = pick!;
+                }
+                // fusionar tramos rectos con el mismo vecino
+                var merged = new List<Edge>();
+                foreach (var x in loop)
+                {
+                    if (merged.Count > 0)
+                    {
+                        var l = merged[^1];
+                        bool same = l.Neighbor == x.Neighbor && (l.X1 - l.X0) * (x.Y1 - x.Y0) == (l.Y1 - l.Y0) * (x.X1 - x.X0)
+                                    && Math.Sign(l.X1 - l.X0) == Math.Sign(x.X1 - x.X0) && Math.Sign(l.Y1 - l.Y0) == Math.Sign(x.Y1 - x.Y0);
+                        if (same) { l.X1 = x.X1; l.Y1 = x.Y1; continue; }
+                    }
+                    merged.Add(new Edge { X0 = x.X0, Y0 = x.Y0, X1 = x.X1, Y1 = x.Y1, Neighbor = x.Neighbor });
+                }
+                if (merged.Count > 1)
+                {
+                    var f = merged[0]; var l2 = merged[^1];
+                    bool same = f.Neighbor == l2.Neighbor && Math.Sign(l2.X1 - l2.X0) == Math.Sign(f.X1 - f.X0) && Math.Sign(l2.Y1 - l2.Y0) == Math.Sign(f.Y1 - f.Y0);
+                    if (same) { f.X0 = l2.X0; f.Y0 = l2.Y0; merged.RemoveAt(merged.Count - 1); }
+                }
+                s.Loops.Add(merged);
+            }
+            // el contorno exterior primero (el de mayor área)
+            s.Loops = s.Loops.OrderByDescending(l => Math.Abs(Area(l))).ToList();
+        }
+
+        // numerar las paredes
+        int nw = 0;
+        foreach (var s in sectors) { s.FirstWall = nw; foreach (var l in s.Loops) foreach (var e in l) e.Index = nw++; }
+        var byEnds = new Dictionary<(int, int, int, int), Edge>();
+        foreach (var s in sectors) foreach (var l in s.Loops) foreach (var e in l) byEnds[(e.X0, e.Y0, e.X1, e.Y1)] = e;
+
+        int T(string n) { int i = art.Index(n); if (i < 0) throw new Exception("Falta la tesela " + n); return i; }
+
+        using var ms = new MemoryStream();
+        using var w = new BinaryWriter(ms);
+        w.Write(7);
+        w.Write(Start.x * CELL + CELL / 2); w.Write(Start.y * CELL + CELL / 2);
+        var startSector = Reg(Start.x, Start.y);
+        w.Write(-sectors[startSector].Def.Floor * 16);
+        w.Write((short)Start.ang); w.Write((short)startSector);
+
+        w.Write((short)sectors.Count);
+        int unmatched = 0;
+        foreach (var s in sectors)
+        {
+            var d = s.Def;
+            int wallnum = s.Loops.Sum(l => l.Count);
+            w.Write((short)s.FirstWall); w.Write((short)wallnum);
+            int floorz = -d.Floor * 16, ceilz = -d.Ceil * 16;
+            if (d.Kind is RoomKind.Door or RoomKind.ExitDoor or RoomKind.SecretDoor) ceilz = floorz;    // puertas: cerradas
+            w.Write(ceilz); w.Write(floorz);
+            w.Write((short)((d.Sky ? 1 : 0) | 8)); w.Write((short)8);           // techo, suelo: texel de 8 unidades
+            w.Write((short)T(d.CeilTex)); w.Write((short)0);
+            w.Write((sbyte)(d.Sky ? 0 : d.Shade)); w.Write((byte)0); w.Write((byte)0); w.Write((byte)0);
+            w.Write((short)T(d.FloorTex)); w.Write((short)0);
+            w.Write((sbyte)d.Shade); w.Write((byte)0); w.Write((byte)0); w.Write((byte)0);
+            w.Write((byte)d.Visibility); w.Write((byte)0);
+            short lotag = d.Kind switch { RoomKind.Door => 1, RoomKind.ExitDoor => 2, RoomKind.Exit => 3, RoomKind.SecretDoor => 4, RoomKind.Secret => 5, _ => 0 };
+            w.Write(lotag); w.Write((short)(d.Kind is RoomKind.Door or RoomKind.ExitDoor or RoomKind.SecretDoor ? d.Ceil - d.Floor : 0)); w.Write((short)0);
+        }
+
+        w.Write((short)nw);
+        for (int si = 0; si < sectors.Count; si++)
+        {
+            var s = sectors[si];
+            foreach (var loop in s.Loops)
+                for (int k = 0; k < loop.Count; k++)
+                {
+                    var e = loop[k]; var next = loop[(k + 1) % loop.Count];
+                    short nextwall = -1, nextsector = -1;
+                    if (e.Neighbor >= 0)
+                    {
+                        if (byEnds.TryGetValue((e.X1, e.Y1, e.X0, e.Y0), out var o)) { nextwall = (short)o.Index; nextsector = (short)e.Neighbor; }
+                        else unmatched++;
+                    }
+                    var d = s.Def;
+                    var nd = e.Neighbor >= 0 ? sectors[e.Neighbor].Def : null;
+                    string tex = d.Wall;
+                    short cstat = 0, over = 0;
+                    if (nd is { Kind: RoomKind.Door }) tex = "DOOR";                 // lo que baja del dintel es la puerta
+                    if (nd is { Kind: RoomKind.ExitDoor }) tex = "PORTON";
+                    if (d.Kind is RoomKind.Door or RoomKind.ExitDoor && e.Neighbor < 0) tex = "DOORFRAME";
+                    bool bars = (d.Kind == RoomKind.Bars) != (nd?.Kind == RoomKind.Bars) && nd != null;
+                    if (bars) { cstat |= 1 | 16; over = (short)T("BARS"); }
+                    int len = Math.Abs(e.X1 - e.X0) + Math.Abs(e.Y1 - e.Y0);
+                    w.Write(e.X0 * CELL); w.Write(e.Y0 * CELL);
+                    w.Write((short)next.Index); w.Write(nextwall); w.Write(nextsector); w.Write(cstat);
+                    w.Write((short)T(tex)); w.Write(over);
+                    w.Write((sbyte)d.Shade); w.Write((byte)0);
+                    w.Write((byte)Math.Clamp(len * CELL / 64, 1, 255)); w.Write((byte)16);
+                    w.Write((byte)0); w.Write((byte)0);
+                    w.Write((short)0); w.Write((short)0); w.Write((short)0);
+                }
+        }
+
+        // sprites
+        var spr = new List<byte[]>();
+        foreach (var o in Objects)
+        {
+            int sec = Reg(o.X, o.Y);
+            if (sec < 0) throw new Exception($"Objeto '{o.Kind}' en roca: {o.X},{o.Y}");
+            var d = sectors[sec].Def;
+            int x = o.X * CELL + CELL / 2, y = o.Y * CELL + CELL / 2, z = -d.Floor * 16;
+            string pic; short cstat = 0, statnum = 0, lotag = 0; byte rep = 32, clip = 32; int ang = o.Ang;
+            switch (o.Kind)
+            {
+                case 'W':   // el jefe: el Señor de la Fortaleza, más grande y más ancho
+                    pic = Sprites.EnemyNames[6]; cstat = 1 | 256; statnum = 1; rep = 46; clip = 44; lotag = 6; break;
+                case 'g' or 'h' or 'j' or 'l' or 'o' or 'q':
+                {
+                    int type = "ghjloq".IndexOf(o.Kind);
+                    pic = Sprites.EnemyNames[type]; cstat = 1 | 256; statnum = 1; rep = (byte)(type == 5 ? 31 : 28); lotag = (short)type; break;
+                }
+                case 'c': pic = "CHEST"; cstat = 1; statnum = 2; lotag = 1; clip = 24; rep = 22; break;
+                case 'm': pic = "POTION"; statnum = 3; lotag = 1; break;
+                case 'a': pic = "AMMO_BOLTS"; statnum = 3; lotag = 20; rep = 15; break;
+                case 'k': pic = "MEDKIT"; statnum = 3; lotag = 3; rep = 15; break;
+                case 's': pic = "SHIELD"; statnum = 3; lotag = 4; rep = 15; break;
+                case 'x': pic = "DOUBLER"; statnum = 3; lotag = 5; rep = 24; break;
+                case >= '2' and <= '8': pic = "PK_" + Arsenal.Weapons[o.Kind - '1']; statnum = 3; lotag = (short)(10 + o.Kind - '0'); rep = 15; break;
+                case 'B': pic = "AMMO_BULLETS"; statnum = 3; lotag = 21; rep = 15; break;
+                case 'C': pic = "AMMO_SHELLS"; statnum = 3; lotag = 22; rep = 15; break;
+                case 'R': pic = "AMMO_ROCKETS"; statnum = 3; lotag = 23; rep = 15; break;
+                case 'T': pic = "AMMO_TNT"; statnum = 3; lotag = 24; rep = 15; break;
+                case 'e': pic = "AMMO_CELLS"; statnum = 3; lotag = 25; rep = 15; break;
+                case 'b': pic = "BONES"; statnum = 4; break;
+                case 'r': pic = "BARREL"; cstat = 1 | 256; statnum = 4; clip = 24; rep = 28; break;
+                case 't':
+                case 'n':
+                {
+                    // contra la pared más cercana (la primera roca alrededor)
+                    pic = o.Kind == 't' ? "TORCH" : "BANNER"; statnum = 4;
+                    foreach (var (dx, dy, a) in new[] { (0, -1, 512), (1, 0, 1024), (0, 1, 1536), (-1, 0, 0) })
+                        if (Reg(o.X + dx, o.Y + dy) < 0)
+                        {
+                            x += dx * (CELL / 2 - 6); y += dy * (CELL / 2 - 6); ang = a; break;
+                        }
+                    if (o.Kind == 't') { rep = 20; z = -d.Floor * 16 - 300 * 16; cstat = 0; }
+                    else { z = -d.Floor * 16 - 240 * 16; cstat = 16 | 64; }   // estandarte: sprite de pared, de un lado
+                    break;
+                }
+                default: throw new Exception("Objeto desconocido " + o.Kind);
+            }
+            using var sm = new MemoryStream(); using var sw = new BinaryWriter(sm);
+            sw.Write(x); sw.Write(y); sw.Write(z);
+            sw.Write(cstat); sw.Write((short)T(pic));
+            sw.Write((sbyte)d.Shade); sw.Write((byte)0); sw.Write(clip); sw.Write((byte)0);
+            sw.Write(rep); sw.Write(rep); sw.Write((sbyte)0); sw.Write((sbyte)0);
+            sw.Write((short)sec); sw.Write(statnum);
+            sw.Write((short)ang); sw.Write((short)-1); sw.Write((short)0); sw.Write((short)0); sw.Write((short)0);
+            sw.Write(lotag); sw.Write((short)0); sw.Write((short)0);
+            spr.Add(sm.ToArray());
+        }
+        w.Write((short)spr.Count);
+        foreach (var b in spr) w.Write(b);
+
+        report = $"{sectors.Count} sectores, {nw} paredes, {spr.Count} sprites" + (unmatched > 0 ? $", {unmatched} paredes sin pareja (!)" : "");
+        return ms.ToArray();
+    }
+
+    /// <summary>
+    /// Comprueba el nivel: desde el inicio, andando (peldaños de hasta 80, bajadas de cualquier altura, puertas abiertas,
+    /// sin atravesar rejas), se tiene que llegar a los cofres y a la salida. Los barriles y cofres no pueden tocar
+    /// otra sala (taparían una puerta, una escalera o un pasillo).
+    /// </summary>
+    public List<string> Check()
+    {
+        var problems = new List<string>();
+        RoomDef? D(int x, int y) => x < 0 || y < 0 || x >= W || y >= H || Cells[x, y] == '#' ? null : Rooms[Cells[x, y]];
+        int Ceil(RoomDef d) => d.Ceil;
+        var seen = new bool[W, H];
+        var q = new Queue<(int, int)>();
+        q.Enqueue((Start.x, Start.y)); seen[Start.x, Start.y] = true;
+        while (q.Count > 0)
+        {
+            var (x, y) = q.Dequeue();
+            var a = D(x, y)!;
+            foreach (var (dx, dy) in new[] { (1, 0), (-1, 0), (0, 1), (0, -1) })
+            {
+                int nx = x + dx, ny = y + dy;
+                var b = D(nx, ny);
+                if (b == null || seen[nx, ny]) continue;
+                if ((a.Kind == RoomKind.Bars) != (b.Kind == RoomKind.Bars) && Cells[x, y] != Cells[nx, ny]) continue;
+                if (b.Floor - a.Floor > 80) continue;
+                if (Math.Min(Ceil(a), Ceil(b)) - Math.Max(a.Floor, b.Floor) < 480) continue;
+                seen[nx, ny] = true; q.Enqueue((nx, ny));
+            }
+        }
+        bool exit = false;
+        for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) if (seen[x, y] && D(x, y)!.Kind == RoomKind.Exit) exit = true;
+        if (!exit) problems.Add("no se llega a la salida");
+        // y a la inversa: desde cualquier sitio al que se llegue hay que poder volver a la salida (nada de hoyos sin escalera)
+        bool Walk(int x, int y, int nx, int ny)
+        {
+            var a = D(x, y); var b = D(nx, ny);
+            if (a == null || b == null) return false;
+            if ((a.Kind == RoomKind.Bars) != (b.Kind == RoomKind.Bars) && Cells[x, y] != Cells[nx, ny]) return false;
+            if (b.Floor - a.Floor > 80) return false;
+            return Math.Min(Ceil(a), Ceil(b)) - Math.Max(a.Floor, b.Floor) >= 480;
+        }
+        var back = new bool[W, H];
+        for (int y = 0; y < H; y++) for (int x = 0; x < W; x++)
+                if (seen[x, y] && D(x, y)!.Kind == RoomKind.Exit) { back[x, y] = true; q.Enqueue((x, y)); }
+        while (q.Count > 0)
+        {
+            var (x, y) = q.Dequeue();
+            foreach (var (dx, dy) in new[] { (1, 0), (-1, 0), (0, 1), (0, -1) })
+            {
+                int px = x + dx, py = y + dy;
+                if (px < 0 || py < 0 || px >= W || py >= H || back[px, py] || !Walk(px, py, x, y)) continue;
+                back[px, py] = true; q.Enqueue((px, py));
+            }
+        }
+        var trapped = new Dictionary<char, (int x, int y, int n)>();
+        for (int y = 0; y < H; y++) for (int x = 0; x < W; x++)
+                if (seen[x, y] && !back[x, y])
+                {
+                    char c = Cells[x, y];
+                    trapped[c] = trapped.TryGetValue(c, out var t) ? (t.x, t.y, t.n + 1) : (x, y, 1);
+                }
+        if (exit)
+            foreach (var (c, t) in trapped) problems.Add($"de aquí no se puede salir: sala '{(c < 256 ? c.ToString() : "peldaño")}' ({t.x},{t.y}), {t.n} celdas");
+        int chests = 0;
+        foreach (var o in Objects)
+        {
+            if (D(o.X, o.Y) == null) { problems.Add($"'{o.Kind}' en roca ({o.X},{o.Y})"); continue; }
+            if (o.Kind == 'c') { chests++; if (!seen[o.X, o.Y]) problems.Add($"cofre inalcanzable ({o.X},{o.Y})"); }
+            if ((o.Kind is 'm' or 'a' or 'k' or 's' or 'x' or 'B' or 'C' or 'R' or 'T' or 'e' or (>= '2' and <= '8')) && !seen[o.X, o.Y]) problems.Add($"'{o.Kind}' inalcanzable ({o.X},{o.Y})");
+            if (o.Kind is 'c' or 'r')
+            {
+                char me = Cells[o.X, o.Y];
+                foreach (var (dx, dy) in new[] { (1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1) })
+                {
+                    var n = D(o.X + dx, o.Y + dy);
+                    if (n != null && Cells[o.X + dx, o.Y + dy] != me) problems.Add($"'{o.Kind}' pegado a otra sala ({o.X},{o.Y})");
+                }
+                if ((D(o.X - 1, o.Y) == null && D(o.X + 1, o.Y) == null) || (D(o.X, o.Y - 1) == null && D(o.X, o.Y + 1) == null))
+                    problems.Add($"'{o.Kind}' en un pasillo de una celda ({o.X},{o.Y})");
+            }
+        }
+        if (chests != 4) problems.Add($"{chests} cofres (tienen que ser 4)");
+        return problems;
+    }
+
+    static long Area(List<Edge> loop)
+    {
+        long a = 0;
+        foreach (var e in loop) a += (long)e.X0 * e.Y1 - (long)e.X1 * e.Y0;
+        return a;
+    }
+
+    /// <summary>Plano de la cuadrícula en PNG (una celda = 4 píxeles), para revisar el trazado.</summary>
+    public void Preview(string path)
+    {
+        int k = 6;
+        var pix = new byte[W * k * H * k];
+        var colors = new Dictionary<char, byte>();
+        byte next = 20;
+        for (int y = 0; y < H; y++)
+            for (int x = 0; x < W; x++)
+            {
+                char c = Cells[x, y];
+                byte col = 0;
+                if (c != '#')
+                {
+                    if (!colors.TryGetValue(c, out col)) { col = next; colors[c] = col; next = (byte)(next + 23); }
+                }
+                for (int yy = 0; yy < k; yy++) for (int xx = 0; xx < k; xx++) pix[(y * k + yy) * W * k + x * k + xx] = col;
+            }
+        foreach (var o in Objects)
+        {
+            byte col = o.Kind switch { 'g' => 242, 'c' => 244, 'm' => 241, 'a' => 245, _ => 250 };
+            for (int yy = 1; yy < k - 1; yy++) for (int xx = 1; xx < k - 1; xx++) pix[(o.Y * k + yy) * W * k + o.X * k + xx] = col;
+        }
+        for (int yy = 0; yy < k; yy++) for (int xx = 0; xx < k; xx++) pix[(Start.y * k + yy) * W * k + Start.x * k + xx] = 243;
+        Png.Save(path, W * k, H * k, pix);
+    }
+}

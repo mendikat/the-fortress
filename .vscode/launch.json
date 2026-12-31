@@ -1,0 +1,42 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "The Fortress: compilar y jugar",
+      "type": "node",
+      "request": "launch",
+      "preLaunchTask": "compilar",
+      "program": "${workspaceFolder}/.vscode/dosbox.js",
+      "args": ["fort.exe"],
+      "console": "internalConsole",
+      "outputCapture": "std"
+    },
+    {
+      "name": "The Fortress: compilar y jugar (elegir nivel, todas las armas)",
+      "type": "node",
+      "request": "launch",
+      "preLaunchTask": "compilar",
+      "program": "${workspaceFolder}/.vscode/dosbox.js",
+      "args": ["fort.exe", "-armas", "-nivel", "${input:nivel}"],
+      "console": "internalConsole",
+      "outputCapture": "std"
+    },
+    {
+      "name": "The Fortress: jugar sin compilar",
+      "type": "node",
+      "request": "launch",
+      "program": "${workspaceFolder}/.vscode/dosbox.js",
+      "args": ["fort.exe"],
+      "console": "internalConsole",
+      "outputCapture": "std"
+    }
+  ],
+  "inputs": [
+    {
+      "id": "nivel",
+      "type": "promptString",
+      "description": "Nivel inicial",
+      "default": "1"
+    }
+  ]
+}

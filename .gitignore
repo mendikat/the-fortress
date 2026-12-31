@@ -1,0 +1,28 @@
+# Compilación (la regenera build.sh)
+/build/
+
+# tools/forge (.NET): binarios e imágenes de comprobación
+/tools/forge/bin/
+/tools/forge/obj/
+/tools/forge/out/
+
+# Open Watcom (520 MB) y descargas originales: demasiado grandes para GitHub
+/vendor/watcom/
+/vendor/dl/
+
+# Datos de cada jugador
+/run/FORT.REC
+/run/*.SAV
+/run/*.sav
+
+# Capturas de DOSBox
+/run/capture/
+
+# Sistema y editores
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*~
+.vs/
+*.user

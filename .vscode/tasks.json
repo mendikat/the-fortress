@@ -1,0 +1,35 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "compilar",
+      "detail": "build.sh: compila fort.exe y build.exe con Open Watcom y los deja en run/",
+      "type": "process",
+      // Git Bash con ruta completa: el "bash" del PATH puede ser el de WSL
+      "command": "C:\\Program Files\\Git\\bin\\bash.exe",
+      "args": ["build.sh"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "group": { "kind": "build", "isDefault": true },
+      "presentation": { "reveal": "silent", "clear": true },
+      // solo errores (el motor da cientos de avisos); se compila una copia en build/obj; los errores se enlazan al fuente original
+      "problemMatcher": [
+        {
+          "owner": "watcom-game",
+          "fileLocation": ["relative", "${workspaceFolder}/game"],
+          "pattern": {
+            "regexp": "^(fort\\.c|tiles\\.h)\\((\\d+)\\): (Error)! (\\w+): (.*)$",
+            "file": 1, "line": 2, "severity": 3, "code": 4, "message": 5
+          }
+        },
+        {
+          "owner": "watcom-engine",
+          "fileLocation": ["relative", "${workspaceFolder}/engine"],
+          "pattern": {
+            "regexp": "^((?!fort\\.c|tiles\\.h)\\w+\\.(?:c|h|asm))\\((\\d+)\\): (Error)! (\\w+): (.*)$",
+            "file": 1, "line": 2, "severity": 3, "code": 4, "message": 5
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,2 @@
+# Los archivos se guardan byte a byte: hay fuentes de DOS (CRLF), scripts (LF) y datos binarios
+* -text
