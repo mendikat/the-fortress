@@ -841,6 +841,24 @@ startwave(long wavnum, long dafreq, long davolume1, long davolume2, long dafrqef
 	chanstat[chanum] = 0; sincoffs[chanum] = 0;
 }
 
+	//Changes the volume of every channel that is looping wave wavnum
+	//(added for THE FORTRESS: volume menu)
+setwavevol(long wavnum, long davolume)
+{
+	long i;
+
+	if (digistat == 0) return;
+	for(i=NUMCHANNELS-1;i>=0;i--)
+	{
+		if ((splc[i] >= 0) || (swavenum[i] != wavnum)) continue;
+		svol1[i] = svol2[i] = davolume;
+		if (numspeakers == 1)
+			calcvolookupmono(FP_OFF(volookup)+(i<<(9+2)),-(davolume+davolume)<<6,(davolume+davolume)>>1);
+		else
+			calcvolookupstereo(FP_OFF(volookup)+(i<<(9+2)),-(davolume<<7),davolume,-(davolume<<7),davolume);
+	}
+}
+
 setears(long daposx, long daposy, long daxvect, long dayvect)
 {
 	globposx = daposx;

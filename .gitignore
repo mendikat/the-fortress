@@ -12,6 +12,7 @@
 
 # Datos de cada jugador
 /run/FORT.REC
+/run/FORT.CFG
 /run/*.SAV
 /run/*.sav
 

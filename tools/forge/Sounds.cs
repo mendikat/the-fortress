@@ -143,35 +143,6 @@ public static class Sounds
         return Mix((o, 1.0), (clank, 0.8));
     }
 
-    static float[] Ambient(double len)
-    {
-        // mazmorra: rumor grave, corriente de aire y alguna gota; con fundido en los extremos para el bucle
-        var n = Noise(len);
-        var rumble = LowPass(LowPass(n, 90), 60);
-        var wind = BandPass(Noise(len), 500, 0.8);
-        var o = new float[n.Length];
-        for (int i = 0; i < n.Length; i++)
-        {
-            double t = (double)i / Rate;
-            double ww = 0.35 + 0.25 * Math.Sin(2 * Math.PI * t / len) + 0.15 * Math.Sin(2 * Math.PI * 3 * t / len);
-            o[i] = (float)(rumble[i] * 2.2 + wind[i] * ww * 0.25);
-        }
-        foreach (double at in new[] { 0.7, 2.3, 3.1, 4.6 })
-        {
-            int s = (int)(at * Rate);
-            var drip = Make(0.25, t => Math.Sin(2 * Math.PI * (1400 - 600 * t * 4) * t) * Math.Exp(-t * 28));
-            for (int i = 0; i < drip.Length && s + i < o.Length; i++) o[s + i] += drip[i] * 0.25f;
-        }
-        // bucle sin salto: mezcla el final con el principio
-        int fade = Rate / 2;
-        for (int i = 0; i < fade; i++)
-        {
-            double k = (double)i / fade;
-            o[i] = (float)(o[i] * k + o[o.Length - fade + i] * (1 - k));
-        }
-        return o.Take(o.Length - fade).ToArray();
-    }
-
     static float[] Wind(double len)
     {
         // exterior: viento que sube y baja, con silbidos, y algún grillo lejano; bucle sin salto
@@ -359,22 +330,6 @@ public static class Sounds
         return Normalize(BandPass(o, 1100, 0.8), 1.0);
     }
 
-    /// <summary>Cadenas que se arrastran: eslabones metálicos golpeando, a ritmo irregular.</summary>
-    static float[] Chains(double len, int seed)
-    {
-        var rng = new Random(seed);
-        var o = new float[(int)(len * Rate)];
-        for (double t = 0.05; t < len - 0.2; t += 0.04 + rng.NextDouble() * 0.12)
-        {
-            double f = 2200 + rng.NextDouble() * 2600;
-            var c = Make(0.18, q => (Math.Sin(2 * Math.PI * f * q) + 0.5 * Math.Sin(2 * Math.PI * f * 1.53 * q)) * Math.Exp(-q * 40));
-            int s0 = (int)(t * Rate); double g = 0.3 + 0.7 * rng.NextDouble();
-            for (int q = 0; q < c.Length && s0 + q < o.Length; q++) o[s0 + q] += (float)(c[q] * g);
-        }
-        for (int i = 0; i < o.Length; i++) { double t = (double)i / Rate; o[i] *= (float)Math.Sin(Math.PI * t / len); }
-        return Normalize(o, 1.0);
-    }
-
     /// <summary>Voz de criatura: la de Voice, una octava más grave mezclada, con gruñido (modulación rápida) y distorsión.</summary>
     static float[] Demon(double sec, double f0, double f1, double formA, double formB, double rough, double growl)
     {
@@ -387,100 +342,6 @@ public static class Sounds
             o[i] = (float)Math.Tanh(o[i] * 3 * (0.55 + 0.45 * Math.Sin(2 * Math.PI * growl * t + Math.Sin(t * 23))));
         }
         return o;
-    }
-
-    /// <summary>
-    /// Música de fondo (original), 56 s en bucle: sin acordes, solo inquietud. Un bordón grave que bate contra
-    /// su semitono, un racimo disonante que respira, metal frotado, susurros, una caja de música desafinada,
-    /// un latido que va y viene, golpes sordos lejanos y, muy al fondo, un lamento.
-    /// </summary>
-    static float[] Music(double len)
-    {
-        int n = (int)(len * Rate), extra = 5 * Rate;
-        var o = new double[n + extra];
-        void Add(double at, float[] x, double g) { int s0 = (int)(at * Rate); for (int i = 0; i < x.Length; i++) o[(s0 + i) % o.Length] += x[i] * g; }
-
-        // bordón: re grave contra mi bemol (segunda menor) → un batido lento y mareante; crece y decrece
-        double p1 = 0, p2 = 0, p3 = 0;
-        var drone = new float[n];
-        for (int i = 0; i < n; i++)
-        {
-            double t = (double)i / Rate, sw = 0.55 + 0.45 * Math.Sin(2 * Math.PI * t / len * 3 - 1);
-            p1 += 36.71 / Rate; p2 += 38.89 * (1 + 0.003 * Math.Sin(t * 0.7)) / Rate; p3 += 73.42 * 1.003 / Rate;
-            drone[i] = (float)(((2 * (p1 - Math.Floor(p1)) - 1) + (2 * (p2 - Math.Floor(p2)) - 1) * 0.8 + Math.Sin(2 * Math.PI * p3) * 0.5) * sw);
-        }
-        var dl = LowPass(LowPass(drone, 220), 300);
-        for (int i = 0; i < n; i++) o[i] += dl[i] * 0.5;
-
-        // racimo disonante (re, sol sostenido -tritono-, la, si bemol) en la zona media; el filtro se abre y se cierra
-        double[] cl = { 146.83, 207.65, 220.0, 233.08, 311.13 };
-        var ph = new double[cl.Length * 2];
-        var pad = new float[n];
-        for (int i = 0; i < n; i++)
-        {
-            double t = (double)i / Rate, sum = 0;
-            for (int v = 0; v < ph.Length; v++)
-            {
-                double f = cl[v % cl.Length] * (v < cl.Length ? 0.997 : 1.004) * (1 + 0.004 * Math.Sin(t * (0.3 + v * 0.07)));
-                ph[v] += f / Rate;
-                sum += 2 * (ph[v] - Math.Floor(ph[v])) - 1;
-            }
-            pad[i] = (float)(sum * 0.1);
-        }
-        double y = 0;
-        for (int i = 0; i < n; i++)
-        {
-            double t = (double)i / Rate;
-            double cut = 250 + 700 * Math.Pow(0.5 + 0.5 * Math.Sin(2 * Math.PI * t / len * 2 + 2), 2);
-            y += (1 - Math.Exp(-2 * Math.PI * cut / Rate)) * (pad[i] - y);
-            o[i] += y * (0.35 + 0.35 * Math.Sin(2 * Math.PI * t / len * 2 + 2.5));
-        }
-
-        // metal frotado
-        Add(3, BowedMetal(7, 311, -0.08), 0.35);
-        Add(17, BowedMetal(6, 466, 0.05), 0.28);
-        Add(30, BowedMetal(8, 207, -0.1), 0.38);
-        Add(45, BowedMetal(6, 622, -0.04), 0.22);
-
-        // susurros
-        Add(9, Whisper(2.6, 11), 0.16);
-        Add(24, Whisper(3.2, 22), 0.14);
-        Add(38, Whisper(2.2, 33), 0.17);
-        Add(51, Whisper(2.8, 44), 0.13);
-
-        // caja de música desafinada que se va frenando (la cuerda se acaba)
-        double[] mel = { 587.33, 554.37, 587.33, 698.46, 659.25, 466.16, 440.0, 415.30, 440.0, 349.23, 329.63, 293.66 };
-        double at0 = 33, step = 0.55;
-        for (int k = 0; k < mel.Length; k++)
-        {
-            double f = mel[k] * 2 * (1 + 0.012 * Math.Sin(k * 1.9)) * (1 - 0.004 * k);
-            Add(at0, Make(2.2, t => (Math.Sin(2 * Math.PI * f * t) + 0.3 * Math.Sin(2 * Math.PI * f * 4.07 * t) * Math.Exp(-t * 8)) * Math.Exp(-t * 2.2) * Math.Min(1, t * 800)), 0.09);
-            at0 += step; step *= 1.07;
-        }
-
-        // latido: aparece a mitad del bucle, se acelera un poco y se apaga
-        for (double at = 12; at < 30; )
-        {
-            double u = (at - 12) / 18, g = Math.Sin(Math.PI * u);
-            foreach (double dt in new[] { 0.0, 0.26 })
-                Add(at + dt, Make(0.7, t => Math.Sin(2 * Math.PI * (45 + 25 * Math.Exp(-t * 20)) * t) * Math.Exp(-t * 7) * Math.Min(1, t * 500)), (dt == 0 ? 0.45 : 0.3) * g);
-            at += 1.5 - 0.5 * u;
-        }
-
-        // golpes sordos lejanos, como una puerta enorme en otra parte del castillo
-        foreach (double at in new[] { 0.5, 27.0, 42.5 })
-            Add(at, Mix((Make(3, t => Math.Sin(2 * Math.PI * (32 + 30 * Math.Exp(-t * 6)) * t) * Math.Exp(-t * 1.6)), 1.0),
-                        (Env(LowPass(Noise(1.0), 400), 0.005, 0.25), 0.4)), 0.5);
-
-        // lamento al fondo
-        Add(20, Howl(4.5, 260, 420, 700), 0.08);
-        Add(48, Howl(3.8, 200, 330, 600), 0.07);
-
-        // eco de catedral y vuelta al principio
-        var wet = Reverb(o.Select(v => (float)v).ToArray(), 0.6, 0, 0.86);
-        var r = new float[n];
-        for (int i = 0; i < wet.Length; i++) r[i % n] += wet[i];
-        return Soft(r, 1.6);
     }
 
     public static void Build(string path)
@@ -520,16 +381,18 @@ public static class Sounds
             new("LAND", Normalize(Env(LowPass(Noise(0.15), 300), 0.001, 0.04), 0.6)),
             new("LOCKED", Normalize(Reverb(Concat(Env(BandPass(Noise(0.1), 700, 4), 0.001, 0.03), Silence(0.08), Env(BandPass(Noise(0.1), 650, 4), 0.001, 0.03)), 0.3, 0.5), 0.8)),
         };
-        // pasos: pisadas en piedra (talón y roce de la suela, con el eco de la galería) y en tierra con grava (exteriores)
+        // pasos, uno por suelo. Losa: talón y roce de la suela, con el eco de la galería
         for (int k = 0; k < 4; k++)
         {
             double sf = 95 + k * 9, lp = 380 + k * 60;
             var heel = Env(LowPass(Noise(0.09), lp), 0.001, 0.022);
             var thump = Make(0.12, t => Math.Sin(2 * Math.PI * (sf + 40 * Math.Exp(-t * 60)) * t) * Math.Exp(-t * 38));
+            var tap = Env(BandPass(Noise(0.04), 2100 + k * 170, 1.3), 0.0005, 0.007);     // el tacón, seco
             var scuff = Concat(Silence(0.035 + k * 0.006), Env(BandPass(Noise(0.07), 1500 + k * 180, 1.2), 0.008, 0.02));
-            w.Add(new("STEP" + (k + 1), Normalize(Reverb(Mix((heel, 1.0), (thump, 0.8), (scuff, 0.22)), 0.22, 0.35, 0.6), 0.55)));
+            w.Add(new("STEP" + (k + 1), Normalize(Reverb(Mix((heel, 0.7), (thump, 0.4), (tap, 1.6), (scuff, 0.35)), 0.22, 0.35, 0.6), 0.55)));
         }
-        for (int k = 0; k < 3; k++)
+        // tierra: grava que cruje
+        for (int k = 0; k < 4; k++)
         {
             var rng = new Random(70 + k);
             var g = new float[(int)(0.16 * Rate)];
@@ -541,6 +404,43 @@ public static class Sounds
             var crunch = BandPass(g, 1100 + k * 150, 0.9);
             var soft = Env(LowPass(Noise(0.1), 300), 0.002, 0.03);
             w.Add(new("GSTEP" + (k + 1), Normalize(Mix((crunch, 0.7), (soft, 1.0)), 0.5)));
+        }
+        // tablas: golpe hueco con las resonancias de la madera; en dos de ellas cruje el tablón
+        for (int k = 0; k < 4; k++)
+        {
+            double f0 = 128 + k * 13;
+            var knock = Make(0.22, t => (Math.Sin(2 * Math.PI * f0 * t) * Math.Exp(-t * 22) + 0.7 * Math.Sin(2 * Math.PI * f0 * 2.43 * t) * Math.Exp(-t * 34)
+                                         + 0.45 * Math.Sin(2 * Math.PI * f0 * 4.6 * t) * Math.Exp(-t * 55)) * Math.Min(1, t * 900));
+            var tap = Env(BandPass(Noise(0.05), 1300 + k * 120, 1.5), 0.0005, 0.008);
+            var step = Mix((knock, 1.0), (tap, 0.7));
+            if (k % 2 == 1) step = Mix((step, 1.0), (Concat(Silence(0.07), Creak(0.22, 85 + k * 12, 60)), 0.16));
+            w.Add(new("WSTEP" + (k + 1), Normalize(Reverb(step, 0.15, 0.2, 0.55), 0.6)));
+        }
+        // hierba: solo el roce de las briznas, sin golpe
+        for (int k = 0; k < 4; k++)
+        {
+            double len = 0.2 + k * 0.015;
+            var rub = Make(len, t => N() * Math.Pow(Math.Sin(Math.PI * Math.Pow(t / len, 0.6)), 2) * (0.7 + 0.3 * Math.Sin(2 * Math.PI * (38 + k * 7) * t)));
+            var soft = Env(LowPass(Noise(0.09), 220), 0.006, 0.025);
+            w.Add(new("HSTEP" + (k + 1), Normalize(Mix((BandPass(rub, 2500 + k * 200, 0.8), 1.0), (soft, 0.5)), 0.4)));
+        }
+        // barro: chapoteo sordo y la succión al despegar la bota, con burbujas
+        for (int k = 0; k < 4; k++)
+        {
+            var rng = new Random(170 + k);
+            var squash = Env(LowPass(LowPass(Noise(0.18), 520 + k * 50), 700), 0.006, 0.05);
+            var suck = Make(0.32, t => 0.0);
+            for (int q = 0; q < 7; q++)
+            {
+                double fb = 260 + rng.NextDouble() * 380, g = 0.4 + rng.NextDouble() * 0.6;
+                int s0 = (int)((0.07 + rng.NextDouble() * 0.17) * Rate);
+                for (int u = 0; u < 600 && s0 + u < suck.Length; u++)
+                {
+                    double t = (double)u / Rate;             // cada burbuja sube de tono y revienta
+                    suck[s0 + u] += (float)(g * Math.Sin(2 * Math.PI * (fb + 5200 * t) * t) * Math.Exp(-t * 70) * Math.Min(1, t * 500));
+                }
+            }
+            w.Add(new("MSTEP" + (k + 1), Normalize(Mix((squash, 1.0 / squash.Max(v => Math.Abs(v))), (suck, 0.55)), 0.6)));
         }
         // cuchillo: el tajo en el aire, la carne y el acero contra la piedra
         w.Add(new("KNIFE", Normalize(Make(0.22, t => N() * Math.Sin(Math.PI * t / 0.22) * Math.Sin(Math.PI * t / 0.22)).Pipe(x => BandPass(x, 1800, 1.4)), 0.6)));
@@ -562,19 +462,8 @@ public static class Sounds
         }
         w.Add(new("ZAP", Normalize(Reverb(Mix((Env(BandPass(Noise(0.25), 2600, 0.8), 0.001, 0.04), 1.0), (Make(0.25, t => Math.Sign(Math.Sin(2 * Math.PI * (180 - 400 * t) * t)) * Math.Exp(-t * 14)), 0.4)), 0.3, 0.4), 0.75)));
 
-        // sustos lejanos que el juego suelta al azar cada 15-35 s
-        w.Add(new("SCARE1", Normalize(Reverb(Howl(3.5, 240, 400, 750), 0.7, 2.5, 0.86), 0.8)));       // lamento
-        w.Add(new("SCARE2", Normalize(Reverb(Whisper(2.4, 77), 0.5, 1.5, 0.84), 0.7)));              // susurro
-        w.Add(new("SCARE3", Normalize(Reverb(Chains(2.2, 5), 0.6, 2.0, 0.85), 0.7)));               // cadenas
-        w.Add(new("SCARE4", Normalize(Reverb(Mix((Voice(1.3, 420, 300, 900, 1600, 0.25), 1.0), (Voice(1.3, 433, 290, 1000, 1700, 0.25), 0.6)), 0.75, 3.0, 0.87), 0.8)));  // grito lejano
-        w.Add(new("SCARE5", Normalize(Reverb(Mix((Creak(2.0, 45, 30), 0.8), (Concat(Silence(1.9), Tomb(0.5, 140)), 0.6)), 0.6, 2.0, 0.85), 0.75)));  // puerta en otra parte
-
-        var amb = Normalize(Ambient(6.0), 0.5);
-        w.Add(new("AMBIENT", amb, 0, amb.Length));
         var wind = Normalize(Wind(7.0), 0.5);
         w.Add(new("WIND", wind, 0, wind.Length));
-        var music = Normalize(Music(56.0), 0.9);
-        w.Add(new("MUSIC", music, 0, music.Length));
 
         for (int k = 0; k < w.Count; k++) w[k] = Clean(w[k]);
 

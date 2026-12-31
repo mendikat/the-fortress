@@ -246,12 +246,13 @@ public static class Sprites
     public static Img Jailer(int walk, int pose) => Enemy(0, walk, pose);
 
     /// <summary>
-    /// Un enemigo de frente. type: 0 carcelero (ballesta), 1 guardia (pistola), 2 soldado (escopeta),
+    /// Un enemigo de frente. type: 0 monje tenebroso (ballesta), 1 guardia (pistola), 2 soldado (escopeta),
     /// 3 artillero (ametralladora), 4 granadero (dinamita), 5 capitán (bazoka).
     /// walk: 0-3 (paso); pose: 0 andar, 1 apuntar, 2 disparar, 3 dolor.
     /// </summary>
     public static Img Enemy(int type, int walk, int pose)
     {
+        if (type == 0) return Monk(walk, pose);
         if (type == 6) return Lord(walk, pose);
         var img = new Img(48, 80, false);
         (double, double, double) head, body, cloth, boot = (40, 28, 20), skin = (210, 150, 110), iron = (120, 124, 130), trim;
@@ -261,8 +262,7 @@ public static class Sprites
             case 2: head = (150, 152, 158); body = (132, 34, 28); cloth = (70, 60, 50); trim = (210, 180, 80); break;    // soldado: tabardo rojo
             case 3: head = (84, 60, 38); body = (64, 76, 44); cloth = (52, 50, 40); trim = (220, 190, 90); break;        // artillero: verde
             case 4: head = (160, 30, 26); body = (74, 50, 32); cloth = (44, 38, 34); trim = (190, 40, 30); break;        // granadero: pañuelo rojo
-            case 5: head = (170, 172, 180); body = (104, 34, 86); cloth = (40, 30, 40); trim = (230, 196, 80); break;    // capitán: capa morada
-            default: head = (70, 34, 30); body = (118, 78, 46); cloth = (64, 58, 52); trim = (190, 160, 70); break;     // carcelero
+            default: head = (170, 172, 180); body = (104, 34, 86); cloth = (40, 30, 40); trim = (230, 196, 80); break;    // capitán: capa morada
         }
         if (pose == 3) { head = Mul(head, 1.25); body = Mix(body, (190, 60, 50), 0.5); }
         int bob = walk % 2 == 1 ? 1 : 0;
@@ -287,20 +287,8 @@ public static class Sprites
             for (int k = 0; k < 9; k++) img.Rect(14 + k * 2, 27 + k * 3 + bob, 15 + k * 2, 28 + k * 3 + bob, trim.Item1, trim.Item2, trim.Item3);
         img.Rect(10, 46 + bob, 38, 49 + bob, 50, 32, 20);                        // cinto
         img.Rect(22, 46 + bob, 26, 49 + bob, trim.Item1, trim.Item2, trim.Item3);  // hebilla
-        if (type == 0)
-        {
-            img.Ellipse(34, 52 + bob, 3, 3, (a, b) => (200, 170, 70));           // aro de llaves
-            img.Line(33, 53 + bob, 31, 58 + bob, 200, 170, 70); img.Line(35, 53 + bob, 36, 58 + bob, 200, 170, 70);
-        }
         if (type == 4) for (int k = 0; k < 4; k++) img.Rect(12 + k * 4, 50 + bob, 14 + k * 4, 56 + bob, 180, 30, 24);   // cartuchos de dinamita
         // cabeza
-        if (type == 0)   // capucha con la cara en sombra
-        {
-            img.Ellipse(24, 14 + bob, 10, 12, Lit(head, 0.5));
-            img.Poly(new (double, double)[] { (14, 18 + bob), (34, 18 + bob), (37, 28 + bob), (11, 28 + bob) }, (x, y) => Mul(head, 0.8));
-            img.Ellipse(24, 17 + bob, 6, 7, Lit(skin, 0.45));
-        }
-        else
         {
             img.Rect(21, 22 + bob, 27, 26 + bob, skin.Item1 * 0.7, skin.Item2 * 0.7, skin.Item3 * 0.7);   // cuello
             img.Ellipse(24, 16 + bob, 7, 8, Lit(skin, 0.6));
@@ -338,7 +326,7 @@ public static class Sprites
         // brazos y arma: a la cintura al andar; a la altura del pecho al apuntar
         bool aim = pose == 1 || pose == 2;
         int by = aim ? 30 : 40;
-        var arm = Mul(type == 0 ? body : Mix(body, cloth, 0.3), 0.8);
+        var arm = Mul(Mix(body, cloth, 0.3), 0.8);
         if (type == 4 && aim)
         {
             // el granadero levanta la dinamita (con la mecha encendida) y la lanza
@@ -369,12 +357,6 @@ public static class Sprites
         img.Line(35, 27 + bob, 32, by + bob, arm.Item1 * 0.9, arm.Item2 * 0.9, arm.Item3 * 0.9, 4);
         switch (type)
         {
-            case 0:   // ballesta
-                img.Line(3, by - 2 + bob, 45, by - 2 + bob, iron.Item1, iron.Item2, iron.Item3, 2);
-                img.Line(3, by - 2 + bob, 24, by + 1 + bob, 220, 210, 180, 1); img.Line(45, by - 2 + bob, 24, by + 1 + bob, 220, 210, 180, 1);
-                img.Rect(21, by - 4 + bob, 27, by + 4 + bob, 100, 62, 32);
-                if (pose == 1) img.Rect(23, by - 2 + bob, 25, by + bob, 200, 200, 210);
-                break;
             case 1:   // pistola
                 img.Rect(21, by - 4 + bob, 27, by + 2 + bob, 40, 40, 44);
                 img.Rect(22, by + 2 + bob, 25, by + 7 + bob, 90, 56, 30);
@@ -404,6 +386,82 @@ public static class Sprites
             img.Ellipse(24, by - 1 + bob, r, r * 0.8, (a, b) => (255, 240, 180), 0.9);
         }
         img.Ellipse(16, by + 1 + bob, 3, 2.5, Lit(skin)); img.Ellipse(32, by + 1 + bob, 3, 2.5, Lit(skin));
+        return img;
+    }
+
+    /// <summary>
+    /// El monje tenebroso: hábito negro hasta el suelo, la cara tapada (dentro de la capucha solo hay negrura y dos ascuas)
+    /// y los grilletes rotos de los que se ha soltado, con los eslabones colgando. Lleva una ballesta.
+    /// pose 4: muerto (se apagan las ascuas).
+    /// </summary>
+    static Img Monk(int walk, int pose)
+    {
+        var img = new Img(48, 80, false);
+        (double, double, double) robe = (92, 76, 70), hood = (80, 64, 60), rope = (196, 172, 122), bone = (206, 194, 166), iron = (136, 142, 150), wood = (112, 70, 36);
+        if (pose == 3) { robe = Mix(robe, (150, 24, 20), 0.3); hood = Mix(hood, (150, 24, 20), 0.25); }
+        int bob = walk % 2 == 1 ? 1 : 0, sway = walk == 1 ? -2 : walk == 3 ? 2 : 0;       // el bajo del hábito va de lado a lado
+        bool aim = pose == 1 || pose == 2;
+        // la punta del pie que asoma
+        if (sway != 0) img.Ellipse(24 - sway * 3, 77, 4, 2.5, (a, b) => Mul(bone, 0.55));
+        // hábito: se abre hacia el suelo, con pliegues hondos y el bajo deshilachado
+        img.Poly(new (double, double)[] { (14, 24 + bob), (34, 24 + bob), (36, 46 + bob), (41 + sway, 78), (7 + sway, 78), (12, 46 + bob) }, (x, y) =>
+        {
+            double t = Math.Clamp((y - 24) / 54.0, 0, 1), cx = 24 + sway * t, u = (x - cx) / (10 + 7 * t);
+            double fold = y > 46 ? Math.Sin((x - cx) / (1 + 0.35 * t) * 1.15) : 0.4 * Math.Sin((x - 24) * 0.8 + (y - 24) * 0.12);
+            return Mul(robe, (0.86 - 0.42 * u) * (1 + 0.32 * fold) * (1 - 0.3 * t));
+        });
+        for (int x = 0; x < 48; x++)                                                      // jirones del bajo
+        {
+            int cut = (int)(Noise.Rand(x / 2, 3, 41) * 5);
+            for (int y = 79 - cut; y < 80; y++) img.A[y * 48 + x] = 0;
+        }
+        // cuerda a la cintura, con los cabos colgando y un nudo
+        img.Rect(12, 46 + bob, 36, 47 + bob, rope.Item1, rope.Item2, rope.Item3);
+        for (int x = 12; x <= 36; x += 3) img.Set(x, 47 + bob, 120, 100, 66);
+        img.Line(27, 48 + bob, 28 + sway * 0.5, 63 + bob, rope.Item1 * 0.85, rope.Item2 * 0.85, rope.Item3 * 0.85, 1);
+        img.Line(29, 48 + bob, 31 + sway * 0.5, 59 + bob, rope.Item1 * 0.7, rope.Item2 * 0.7, rope.Item3 * 0.7, 1);
+        img.Ellipse(28, 47 + bob, 2.5, 2.5, Lit(rope, 0.7));
+        // esclavina sobre los hombros y capucha acabada en pico
+        img.Poly(new (double, double)[] { (17, 19 + bob), (31, 19 + bob), (38, 32 + bob), (30, 35 + bob), (24, 38 + bob), (18, 35 + bob), (10, 32 + bob) }, (x, y) =>
+            Mul(hood, 1.0 - 0.03 * (x - 24) - 0.012 * (y - 19)));
+        img.Poly(new (double, double)[] { (22, 0 + bob), (26, 0 + bob), (33, 9 + bob), (35, 20 + bob), (31, 28 + bob), (17, 28 + bob), (13, 20 + bob), (15, 9 + bob) }, (x, y) =>
+            Mul(hood, 1.22 - 0.045 * (x - 20) - 0.012 * y));
+        // la cara tapada: un hueco negro con el borde de la capucha marcado
+        img.Ellipse(24, 17.5 + bob, 7.6, 9.6, (a, b) => Mul(hood, a < 0 ? 1.55 : 0.6));
+        img.Ellipse(24, 18 + bob, 6.4, 8.6, (a, b) => (5, 4, 6));
+        (double, double, double) ember = pose == 4 ? (5, 4, 6) : pose == 3 ? (255, 210, 150) : aim ? (255, 86, 40) : (190, 40, 24);
+        img.Rect(21, 17 + bob, 21, 17 + bob, ember.Item1, ember.Item2, ember.Item3); img.Rect(26, 17 + bob, 26, 17 + bob, ember.Item1, ember.Item2, ember.Item3);
+        if (aim) { img.Set(22, 17 + bob, 150, 30, 16); img.Set(25, 17 + bob, 150, 30, 16); }
+
+        // mangas anchas que caen, ballesta y manos de hueso
+        int by = aim ? 32 : 42;
+        foreach (int sx in new[] { -1, 1 })
+        {
+            double k = sx < 0 ? 0.95 : 0.68, hx = 24 + sx * 9;
+            img.Poly(new (double, double)[] { (24 + sx * 9, 26 + bob), (24 + sx * 14, 28 + bob), (24 + sx * 15, by + 7 + bob), (24 + sx * 9, by + 3 + bob), (24 + sx * 7, by - 2 + bob) }, (x, y) => Mul(robe, k));
+            img.Ellipse(24 + sx * 11.5, by + 3 + bob, 3.5, 2.5, (a, b) => (16, 12, 12));      // la boca de la manga
+        }
+        img.Line(3, by + 1 + bob, 24, by - 3 + bob, iron.Item1, iron.Item2, iron.Item3, 2); img.Line(45, by + 1 + bob, 24, by - 3 + bob, iron.Item1 * 0.85, iron.Item2 * 0.85, iron.Item3 * 0.85, 2);
+        if (pose == 2) img.Line(3, by + 1 + bob, 45, by + 1 + bob, 220, 210, 180, 1);         // la cuerda, suelta
+        else { img.Line(3, by + 1 + bob, 24, by + 4 + bob, 220, 210, 180, 1); img.Line(45, by + 1 + bob, 24, by + 4 + bob, 220, 210, 180, 1); }
+        img.Rect(22, by - 5 + bob, 26, by + 6 + bob, wood.Item1, wood.Item2, wood.Item3); img.Rect(22, by - 5 + bob, 22, by + 6 + bob, wood.Item1 * 1.35, wood.Item2 * 1.35, wood.Item3 * 1.35);
+        if (pose != 2) { img.Rect(24, by - 6 + bob, 24, by + 2 + bob, 214, 216, 224); img.Set(24, by - 7 + bob, 255, 255, 255); }
+        foreach (int sx in new[] { -1, 1 })
+        {
+            int hx = 24 + sx * 7, y0 = by + 2 + bob;
+            for (int k = 0; k < 3; k++) img.Line(hx, y0 + k * 2 - 1, 24 + sx * 3, y0 + k * 2 - 1, bone.Item1 * (1 - k * 0.12), bone.Item2 * (1 - k * 0.12), bone.Item3 * (1 - k * 0.12), 1);   // dedos
+            // el grillete en la muñeca y la cadena rota
+            int wx = 24 + sx * 10;
+            img.Rect(wx - 1, y0 - 2, wx + 1, y0 + 4, iron.Item1, iron.Item2, iron.Item3); img.Rect(wx + 1, y0 - 2, wx + 1, y0 + 4, iron.Item1 * 0.5, iron.Item2 * 0.5, iron.Item3 * 0.5);
+            int links = sx < 0 ? 5 : 3;                                                    // se partió por un lado: un cabo es más largo
+            for (int k = 0; k < links; k++)
+            {
+                int ly = y0 + 5 + k * 3, lx = wx + (int)Math.Round(sway * 0.35 * k);
+                double v = k % 2 == 0 ? 1.15 : 0.75;
+                if (k % 2 == 0) { img.Rect(lx - 1, ly, lx + 1, ly + 2, iron.Item1 * v, iron.Item2 * v, iron.Item3 * v); img.Set(lx, ly + 1, 14, 12, 14); }
+                else img.Rect(lx, ly, lx, ly + 2, iron.Item1 * v, iron.Item2 * v, iron.Item3 * v);
+            }
+        }
         return img;
     }
 
@@ -502,7 +560,15 @@ public static class Sprites
 
     public static Img EnemyDeath(int type, int frame)
     {
-        var body = Enemy(type, 0, 3);
+        var body = Enemy(type, 0, type == 0 && frame > 0 ? 4 : 3);
+        if (type == 0 && frame == 2) return Rotate(body, 55, 96, 60, 24, 78, 26, 57);       // el hábito y la capucha abultan más
+        if (type == 0 && frame == 3)
+        {
+            var m = new Img(88, 36, false);
+            m.Ellipse(50, 32, 34, 3.5, (a, b) => (110, 6, 6), 0.9);
+            m.Draw(Rotate(body, 90, 88, 36, 24, 78, 5, 21), 0, 0);
+            return m;
+        }
         switch (frame)
         {
             case 0: return Rotate(body, -8, 56, 80, 24, 78, 28, 79);

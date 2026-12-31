@@ -25,6 +25,7 @@
 #define EYEHEIGHT (448<<4)            // ojos a 448 unidades del suelo (la z va x16)
 #define STEPZ (96<<4)                 // escalón más alto que se sube andando
 #define PWALLDIST 128L
+#define JUMPVEL 704                   // salto: sube 221 unidades (si cambia, también JumpClimb en tools/forge/MapGen.cs)
 #define CROUCHEYE (232<<4)            // agachado (Z)
 #define PCEILDIST (eyeh+(32<<4)-STEPZ)
 #define VIEWY2 167                    // la vista 3D acaba encima de la barra de estado
@@ -270,7 +271,7 @@ static long have[NUMWEAPONS+1], magv[NUMWEAPONS+1], ammov[NUMAMMO], curweap, wan
 // enemigos: seis tipos, cada uno con once teselas seguidas a partir de JAILER
 // (4 pasos, apuntar, disparar, dolor y 4 de muerte)
 #define NUMETYPES 7
-#define T_JAILER 0      // carcelero: ballesta
+#define T_JAILER 0      // monje tenebroso: ballesta
 #define T_GUARD 1       // guardia: pistola
 #define T_SOLDIER 2     // soldado: escopeta (terrible de cerca)
 #define T_GUNNER 3      // artillero: ametralladora (ráfagas)
@@ -390,18 +391,34 @@ int uninitsb(void);
 int setears(long,long,long,long);
 int wsay(char *,long,long,long);
 int wsayfollow(char *,long,long,long *,long *,char);
+int setwavevol(long,long);
 extern long splc[], swavenum[], numwaves;
 extern char instname[][16];
 
-static void snd(char *name) { wsay(name,4096L,255L,255L); }
-static void sndv(char *name, long freq, long vol) { wsay(name,freq,vol,vol); }
+#define MAXVOL 10
+static long sfxvol = MAXVOL, musvol = MAXVOL;      // 0..MAXVOL; se cambian en el menú y se guardan en FORT.CFG
 
-static long nextscare;
+static void sndv(char *name, long freq, long vol) { vol = vol*sfxvol/MAXVOL; wsay(name,freq,vol,vol); }
+static void snd(char *name) { sndv(name,4096L,255L); }
+
+static void loopvol(char *name, long vol)          // el volumen de un bucle que ya está sonando
+{
+	long i;
+	for(i=numwaves-1;i>=0;i--) if (strnicmp(instname[i],name,16) == 0) { setwavevol(i,vol); break; }
+}
+
+static void sndloop(char *name, long freq, long vol)   // empieza un bucle; aunque esté a cero, para poder subirlo luego
+{
+	wsay(name,freq,max(vol,1L),max(vol,1L));
+	if (vol <= 0) loopvol(name,0L);
+}
+
+static long nextscare;                 // ya no se usa; sigue aquí porque va en las partidas guardadas
 static void sndat(char *name, long x, long y)      // suena en ese punto del mapa (se oye más o menos lejos)
 {
 	long sx, sy;
 	sx = x; sy = y;
-	wsayfollow(name,4096L+(krand()&127)-64,256L,&sx,&sy,0);
+	wsayfollow(name,4096L+(krand()&127)-64,256L*sfxvol/MAXVOL,&sx,&sy,0);
 }
 
 static void stopsound(char *name)
@@ -447,15 +464,14 @@ static void fillsong(long most)        // lee como mucho most trozos
 	}
 }
 
-static void stopsong(void)             // calla la canción y vuelve la música de fondo de siempre
+static void stopsong(void)             // calla la canción
 {
 	if (songfil < 0) return;
 	close(songfil); songfil = -1;
 	stopsound("STREAM");
-	sndv("MUSIC",4096L,220L);
 }
 
-static void playsong(char *name, long vol)   // suena una vez, en lugar de la música de fondo
+static void playsong(char *name, long vol, long start)   // suena una vez, desde la muestra start (redondeada al bucle)
 {
 	long i;
 	stopsong();
@@ -463,10 +479,11 @@ static void playsong(char *name, long vol)   // suena una vez, en lugar de la m�
 	if (songwave < 0 || repleng[songwave] != RINGSIZ) return;
 	if ((songfil = open(name,O_BINARY|O_RDONLY)) == -1) return;
 	songtotal = filelength(songfil); songvol = vol;
-	songplayed = songwritten = songpos = 0;
+	songplayed = songwritten = start&~(RINGSIZ-1); songpos = 0;
+	if (songplayed >= songtotal) { close(songfil); songfil = -1; return; }
+	lseek(songfil,songplayed,SEEK_SET);
 	fillsong(RINGSIZ/SONGCHUNK);
-	stopsound("MUSIC");
-	sndv("STREAM",SONGFREQ,vol);
+	sndloop("STREAM",SONGFREQ,vol*musvol/MAXVOL);
 	if ((i = songchannel()) < 0) { close(songfil); songfil = -1; }     // sin tarjeta de sonido
 }
 
@@ -476,7 +493,7 @@ static void pumpsong(void)             // hay que llamarla a menudo (lo hace fli
 	if (songfil < 0) return;
 	if ((ch = songchannel()) < 0)      // otro sonido le ha quitado el canal: se retoma donde iba
 	{
-		sndv("STREAM",SONGFREQ,songvol);
+		sndloop("STREAM",SONGFREQ,songvol*musvol/MAXVOL);
 		if ((ch = songchannel()) < 0) return;
 		_disable();
 		soff[ch] = wavoffs[songwave]+RINGSIZ; splc[ch] = -((RINGSIZ-songpos)<<12);
@@ -517,7 +534,7 @@ static void killenemy(short i)
 		bossdead = 1;
 		if (pieces >= 4) unlockexit(); else setmessage("¡EL SEÑOR DE LA FORTALEZA HA CAÍDO!");
 	}
-	// sueltan la munición de su arma (los carceleros, solo a veces)
+	// sueltan la munición de su arma (los monjes, solo a veces)
 	if (sprtype[i] != T_JAILER || (krand()&1))
 	{
 		j = spawn(sprite[i].sectnum,sprite[i].x+(krand()&63)-32,sprite[i].y+(krand()&63)-32,sprite[i].z,edroppic[sprtype[i]],ST_PICKUP,15);
@@ -756,7 +773,7 @@ static void fire(void)
 	case W_MG: sndv("MG",4096L+(krand()&255)-128,220L); break;
 	case W_BAZOOKA: snd("ROCKET"); break;
 	case W_TNT: snd("THROW"); snd("FUSE"); break;
-	case W_TESLA: if (!teslaon) { sndv("TESLA",4096L,220L); teslaon = 1; } teslashot = 1; teslabolt = 2; break;
+	case W_TESLA: if (!teslaon) { sndloop("TESLA",4096L,220L*sfxvol/MAXVOL); teslaon = 1; } teslashot = 1; teslabolt = 2; break;
 	}
 	switch(curweap)
 	{
@@ -1094,12 +1111,12 @@ static void pickups(void)
 		if (dist2d(posx-sprite[i].x,posy-sprite[i].y) > 200) continue;
 		if (klabs(posz+eyeh-sprite[i].z) > (256<<4)) continue;
 		t = sprite[i].lotag;
-		if (t == 1 || t == 3)                      // poción (+50) y botiquín (+25)
+		if (t == 1 || t == 3)                      // poción (+50) y botiquín (+75)
 		{
 			if (health >= 100) continue;
-			health = min(health+(t == 1 ? 50 : 25),100);
+			health = min(health+(t == 1 ? 50 : 75),100);
 			snd("HEALTH");
-			setmessage(t == 1 ? "POCIÓN: +50 DE VIDA" : "BOTIQUÍN: +25 DE VIDA");
+			setmessage(t == 1 ? "POCIÓN: +50 DE VIDA" : "BOTIQUÍN: +75 DE VIDA");
 		}
 		else if (t == 4)                           // escudo
 		{
@@ -1132,21 +1149,34 @@ static void pickups(void)
 
 // --------------------------------------------------------------------- el jugador
 static long fvel, svel, avel;
-static char outdoorlevel;          // el nivel es al aire libre (pasos en tierra bajo el cielo)
+static char outdoorlevel;          // el nivel es al aire libre (el viento sopla más fuerte)
 static char runlock, jumpreq;     // Bloq Mayús: correr siempre; A: saltar
 static long stepdist;              // lo andado desde el último paso
 
-// una pisada: en piedra dentro del castillo, en tierra y grava fuera; más fuerte corriendo, casi muda agachado
+// una pisada: suena según el suelo que se pisa; más fuerte corriendo, casi muda agachado
 static void footstep(long doubvel)
 {
-	static char *stone[4] = { "STEP1", "STEP2", "STEP3", "STEP4" };
-	static char *grass[3] = { "GSTEP1", "GSTEP2", "GSTEP3" };
+	static char *steps[5][4] =
+	{
+		{ "STEP1", "STEP2", "STEP3", "STEP4" },         // losa
+		{ "GSTEP1", "GSTEP2", "GSTEP3", "GSTEP4" },     // tierra y grava
+		{ "WSTEP1", "WSTEP2", "WSTEP3", "WSTEP4" },     // tablas
+		{ "HSTEP1", "HSTEP2", "HSTEP3", "HSTEP4" },     // hierba
+		{ "MSTEP1", "MSTEP2", "MSTEP3", "MSTEP4" }      // barro
+	};
 	static long last = -1;
-	long n, vol = doubvel >= 4 ? 210 : doubvel >= 2 ? 150 : 80;
-	char outside = (char)(outdoorlevel && (sector[cursect].ceilingstat&1));
-	do n = krand() % (outside ? 3 : 4); while (n == last);
+	long n, kind = 0, vol = doubvel >= 4 ? 210 : doubvel >= 2 ? 150 : 80;
+	if ((globlohit&49152) == 49152) kind = 2;           // encima de un barril o de un cofre
+	else switch(sector[cursect].floorpicnum)
+	{
+		case FLOOR_DIRT: kind = 1; break;
+		case FLOOR_PLANKS: kind = 2; break;
+		case FLOOR_GRASS: kind = 3; break;
+		case FLOOR_MUD: kind = 4; break;
+	}
+	do n = krand()&3; while (n == last);
 	last = n;
-	sndv(outside ? grass[n] : stone[n],4096L+(krand()%321)-160,vol);
+	sndv(steps[kind][n],4096L+(krand()%321)-160,vol);
 }
 
 static void playerinput(void)
@@ -1205,7 +1235,7 @@ static void moveplayer(void)
 	if (jumpreq)
 	{
 		jumpreq = 0;
-		if (health > 0 && hvel == 0 && posz >= goalz-(8<<4)) { hvel = -480; posz -= 16; snd("JUMP"); }
+		if (health > 0 && hvel == 0 && posz >= goalz-(8<<4)) { hvel = -JUMPVEL; posz -= 16; snd("JUMP"); }
 	}
 	if (posz < goalz)
 	{
@@ -1380,6 +1410,36 @@ static void saverecord(void)
 	if ((fil = open("fort.rec",O_BINARY|O_WRONLY|O_CREAT|O_TRUNC,S_IREAD|S_IWRITE)) != -1) { write(fil,&record,4); close(fil); }
 }
 
+// ------------------------------------------------------------ los volúmenes (FORT.CFG)
+static void loadconfig(void)
+{
+	int fil;
+	unsigned char b[4];
+	if ((fil = open("fort.cfg",O_BINARY|O_RDONLY)) == -1) return;
+	if (read(fil,b,4) == 4 && b[0] == 'F' && b[1] == 'C' && b[2] <= MAXVOL && b[3] <= MAXVOL) { sfxvol = b[2]; musvol = b[3]; }
+	close(fil);
+}
+
+static void saveconfig(void)
+{
+	int fil;
+	unsigned char b[4];
+	b[0] = 'F'; b[1] = 'C'; b[2] = (unsigned char)sfxvol; b[3] = (unsigned char)musvol;
+	if ((fil = open("fort.cfg",O_BINARY|O_WRONLY|O_CREAT|O_TRUNC,S_IREAD|S_IWRITE)) != -1) { write(fil,b,4); close(fil); }
+}
+
+static long windvol(void) { return (outdoorlevel ? 80L : 45L)*musvol/MAXVOL; }     // el viento de fondo cuenta como música
+
+// lo que suena de fondo en un nivel: el viento (más flojo bajo techo) y, solo el primer minuto, el órgano.
+// ORGANO.RAW dura 60 s justos; al cargar una partida sigue por donde iba el reloj del nivel.
+static void levelsound(void)
+{
+	stopsound("WIND");
+	sndloop("WIND",4096L,windvol());
+	if (levelclock < 60L*MOVESPERSECOND) playsong("organo.raw",170L,levelclock*(22222L/MOVESPERSECOND));
+	else stopsong();
+}
+
 static int startlevel(void)
 {
 	short i;
@@ -1390,7 +1450,7 @@ static int startlevel(void)
 	posz = z - EYEHEIGHT; eyeh = EYEHEIGHT;
 	startx = posx; starty = posy; startz = posz; startang = ang; startsect = cursect;
 	horiz = 100; hvel = 0; fvel = svel = avel = 0;
-	pieces = 0; kills = 0; numenemies = 0; secrets = 0; numsecrets = 0; levelclock = 0; animcnt = 0; nextscare = 40*8;
+	pieces = 0; kills = 0; numenemies = 0; secrets = 0; numsecrets = 0; levelclock = 0; animcnt = 0; nextscare = 0;
 	firetime = reloadtime = painflash = deadtime = doubletime = raise = 0;
 	memset(doortime,0,sizeof(doortime));
 	for(i=0;i<numsectors;i++) if (sector[i].lotag == 5) numsecrets++;
@@ -1403,9 +1463,8 @@ static int startlevel(void)
 		sprhp[i] = ehp[sprtype[i]]; sprburst[i] = 0; sprstate[i] = E_WANDER; sprtimer[i] = 40 + (krand()&63); sprcool[i] = krand()&63;
 	}
 	setmessage(levelname);
-	stopsound("AMBIENT"); stopsound("WIND");
 	outdoorlevel = (char)(!mapfile && outdoors[level]);
-	if (outdoorlevel) sndv("WIND",4096L,80L); else sndv("AMBIENT",4096L,70L);
+	levelsound();
 	stepdist = 0;
 	return 0;
 }
@@ -1514,10 +1573,59 @@ static int loadgame(long n)
 	levelname = levelnames[level];
 	fvel = svel = avel = 0; stepdist = 0;
 	if (teslaon) { stopsound("TESLA"); teslaon = 0; }
-	stopsound("AMBIENT"); stopsound("WIND");
 	outdoorlevel = outdoors[level];
-	if (outdoorlevel) sndv("WIND",4096L,80L); else sndv("AMBIENT",4096L,70L);
+	levelsound();
 	return 0;
+}
+
+// ------------------------------------------------------------ el menú: dentro de la capucha del monje (tools/forge/MenuArt.cs)
+static char bigchars[] = "ABCDEFGHIJKLMNÑOPQRSTUVWXYZÁÉÍÓÚ:";
+
+static void menupic(long x, long y, short pic, long shade)
+{
+	rotatesprite(x<<16,y<<16,65536L,0,pic,(signed char)shade,0,2+8+16,0L,0L,xdim-1L,ydim-1L);
+}
+
+static void bigtext(long y, char *s, char lit, long shade)     // centrado; y: borde de arriba de las letras, sin contar el acento
+{
+	long i, x, w, c;
+	char *p;
+	for(i=w=0;s[i];i++) w += (p = strchr(bigchars,s[i])) ? tilesizx[BIGFONT+(p-bigchars)]-1 : 6;
+	for(i=0,x=160-(w>>1);s[i];i++)
+		if ((p = strchr(bigchars,s[i])) != 0)
+		{
+			c = p-bigchars;
+			menupic(x,y-5,(short)((lit ? BIGFONTL : BIGFONT)+c),shade);
+			x += tilesizx[BIGFONT+c]-1;
+		}
+		else x += 6;
+}
+
+// la partida en penumbra, la capucha alrededor y los ojos, que se inclinan hacia la opción elegida (sel de 0 a 5)
+static void menuback(char ingame, char *title, long sel)
+{
+	long i, n, m, x, t = totalclock, y2 = ingame ? (long)VIEWY2 : ydim-1L;
+	if (ingame)
+	{
+		drawview();
+		for(i=0;i<2;i++) rotatesprite(0L,0L,40L<<16,0,MENUDARK,0,0,1+2+8+16,0L,0L,xdim-1L,y2);
+	}
+	else drawtitlebg(1);
+	rotatesprite(0L,0L,65536L,0,MENUHOOD,0,0,2+8+16,0L,0L,xdim-1L,y2);
+	for(i=0;i<6;i++)                      // pavesas que suben despacio y se apagan
+	{
+		n = t+i*611; m = 1500+i*170;
+		x = 80+((n/m)*89+i*53)%160+(sintable[(n*2)&2047]>>12);
+		n %= m;
+		menupic(x,160-n*140/m,MENUSPARK,n*26/m);
+	}
+	if (t%1500 > 36)                      // parpadea cada cinco segundos
+	{
+		i = 3+(sintable[(t*3)&2047]>>13); // el ascua respira
+		menupic(125,12+sel,MENUEYEL,i);
+		menupic(170,12+sel,MENUEYER,i);
+	}
+	bigtext(34,title,0,3);
 }
 
 // la lista de las 5 ranuras; devuelve la elegida o -1. En la de cargar no se puede elegir una vacía.
@@ -1532,16 +1640,15 @@ static long slotmenu(char saving, char ingame)
 	flushkeys();
 	while (1)
 	{
-		if (ingame) drawview(); else drawtitlebg(1);
-		drawtext(160,40,saving ? "GUARDAR PARTIDA" : "CARGAR PARTIDA",1,1);
+		menuback(ingame,saving ? "GUARDAR PARTIDA" : "CARGAR PARTIDA",sel);
 		for(i=0;i<NUMSLOTS;i++)
 		{
 			if (used[i] && readhead(i,&h) == 0) sprintf(buf,"%ld. %s",i+1,h.desc);
 			else sprintf(buf,"%ld. - VACÍA -",i+1);
-			if (i == sel) { char b2[72]; sprintf(b2,"> %s <",buf); drawtext(160,62+i*14,b2,1,1); }
-			else drawtext(160,62+i*14,buf,0,1);
+			if (i == sel) { char b2[72]; sprintf(b2,"> %s <",buf); drawtext(160,62+i*16,b2,1,1); }
+			else drawtext(160,62+i*16,buf,0,1);
 		}
-		drawtext(160,140,"FLECHAS Y ENTER - ESC PARA VOLVER",0,1);
+		drawtext(160,148,"FLECHAS Y ENTER - ESC PARA VOLVER",0,1);
 		flip();
 		k = readkey();
 		if (k == K_UP || k == K_KUP) sel = (sel+NUMSLOTS-1)%NUMSLOTS;
@@ -1557,36 +1664,77 @@ static long slotmenu(char saving, char ingame)
 	}
 }
 
-// el menú de ESC: continuar, guardar, cargar, modo desarrollador (sí/no) y abandonar. Devuelve -1 si se abandona.
+// el volumen de los efectos y el de la música, en velas; se oye al momento
+static void volumemenu(void)
+{
+	static char *names[3] = { "EFECTOS", "MÚSICA", "VOLVER" };
+	long sel = 0, i, j, k, d, flick;
+	long *v;
+	char preview = 0;
+	flushkeys();
+	while (1)
+	{
+		flick = sintable[(totalclock*5)&2047]>>13;
+		menuback(1,"VOLUMEN",sel*2);
+		for(i=0;i<3;i++)
+		{
+			bigtext(56+i*40,names[i],i == sel,i == sel ? 1+flick : 8);
+			if (i == 2) break;
+			v = i ? &musvol : &sfxvol;
+			for(j=0;j<MAXVOL;j++)
+				menupic(100+j*12,69+i*40,j < *v ? MENUCANDLEL : MENUCANDLE,i != sel ? 9 : j < *v ? ((totalclock/9+j*5)%7 == 0 ? 3 : 0) : 0);
+		}
+		if (sel < 2) drawtext(160,156,"IZQUIERDA Y DERECHA",0,1);
+		flip();
+		k = readkey();
+		if (k == K_UP || k == K_KUP) sel = (sel+2)%3;
+		else if (k == K_DOWN || k == K_KDOWN) sel = (sel+1)%3;
+		else if (k == K_ESC || (sel == 2 && (k == K_ENTER || k == K_KPENTER || k == K_SPACE))) break;
+		else if (sel < 2 && (k == K_LEFT || k == K_KLEFT || k == K_RIGHT || k == K_KRIGHT))
+		{
+			d = (k == K_LEFT || k == K_KLEFT) ? -1 : 1;
+			v = sel ? &musvol : &sfxvol;
+			*v = min(max(*v+d,0L),(long)MAXVOL);
+			if (sel == 0) { snd("XBOW"); continue; }
+			loopvol("WIND",windvol());
+			if (songfil >= 0) loopvol("STREAM",songvol*musvol/MAXVOL);
+			else { playsong("organo.raw",170L,0L); preview = 1; }      // pasado el primer minuto no suena nada: una muestra
+		}
+	}
+	if (preview) stopsong();
+	saveconfig();
+	waitrelease();
+	flushkeys();
+}
+
+// el menú de ESC: continuar, guardar, cargar, volumen, modo desarrollador (sí/no) y abandonar. Devuelve -1 si se abandona.
 static int pausemenu(void)
 {
-	static char *opts[5] = { "CONTINUAR", "GUARDAR PARTIDA", "CARGAR PARTIDA", 0, "ABANDONAR LA PARTIDA" };
+	static char *opts[6] = { "CONTINUAR", "GUARDAR PARTIDA", "CARGAR PARTIDA", "VOLUMEN", 0, "ABANDONAR" };
 	long sel = 0, i, k, n;
 	char buf[64];
 	if (teslaon) { stopsound("TESLA"); teslaon = 0; }
 	flushkeys();
 	while (1)
 	{
-		drawview();
-		drawtext(160,40,"PAUSA",1,1);
-		for(i=0;i<5;i++)
+		menuback(1,"PAUSA",sel);
+		for(i=0;i<6;i++)
 		{
 			if (opts[i]) strcpy(buf,opts[i]);
-			else sprintf(buf,"MODO DESARROLLADOR: %s",devmode ? "SÍ" : "NO");
-			if (i == sel) { char b2[72]; sprintf(b2,"> %s <",buf); drawtext(160,60+i*14,b2,1,1); }
-			else drawtext(160,60+i*14,buf,0,1);
+			else sprintf(buf,"DESARROLLADOR: %s",devmode ? "SÍ" : "NO");
+			bigtext(56+i*16,buf,i == sel,i == sel ? 1+(sintable[(totalclock*5)&2047]>>13) : 8);     // la elegida arde
 		}
-		if (sel == 3) drawtext(160,136,"TODAS LAS ARMAS, MUNICIÓN SIN FIN E INVENCIBLE",0,1);
-		drawtext(160,150,"FLECHAS Y ENTER - ESC PARA SEGUIR",0,1);
+		if (sel == 4) drawtext(160,157,"TODAS LAS ARMAS E INVENCIBLE",0,1);
 		flip();
 		k = readkey();
-		if (k == K_UP || k == K_KUP) sel = (sel+4)%5;
-		else if (k == K_DOWN || k == K_KDOWN) sel = (sel+1)%5;
+		if (k == K_UP || k == K_KUP) sel = (sel+5)%6;
+		else if (k == K_DOWN || k == K_KDOWN) sel = (sel+1)%6;
 		else if (k == K_ESC) break;
 		else if (k == K_ENTER || k == K_KPENTER || k == K_SPACE)
 		{
 			if (sel == 0) break;
-			if (sel == 4) return -1;
+			if (sel == 5) return -1;
+			if (sel == 3) { volumemenu(); continue; }
 			if (sel == 1)
 			{
 				if (health <= 0) { snd("LOCKED"); setmessage("NO SE PUEDE GUARDAR ESTANDO MUERTO"); break; }
@@ -1638,13 +1786,6 @@ static int playlevel(void)
 			if (teslaon && !teslashot) { stopsound("TESLA"); teslaon = 0; }
 			if (teslabolt > 0 && !teslashot) teslabolt--;
 			moveplayer();
-			if (levelclock >= nextscare)     // de vez en cuando, algo se oye a lo lejos (lamento, susurro, cadenas, grito)
-			{
-				static char *scares[5] = {"SCARE1","SCARE2","SCARE3","SCARE4","SCARE5"};
-				long a = krand()&2047, r = 1500+(krand()&2047);
-				if (levelclock > 0) sndat(scares[krand()%5],posx+mulscale14(sintable[(a+512)&2047],r),posy+mulscale14(sintable[a],r));
-				nextscare = levelclock + 40*(14+(krand()%22));
-			}
 			doanims(); doors(); doenemies(); doprojectiles(); doeffects(); pickups(); doreload();
 			if (health > 0) checksecret();
 			if (devmode) for(k=0;k<NUMAMMO;k++) ammov[k] = ammomax[k];
@@ -1793,7 +1934,7 @@ static void ending(void)
 	short pic;
 
 	if (teslaon) { stopsound("TESLA"); teslaon = 0; }
-	playsong("memoria.raw",255L);
+	playsong("memoria.raw",255L,0L);
 	flushkeys();
 	t0 = totalclock;
 	while ((t = totalclock-t0) < ENDLENGTH)
@@ -1865,7 +2006,6 @@ static void playgame(long loadslot)      // loadslot >= 0: empieza cargando esa 
 		for(i=1;i<=NUMWEAPONS;i++) { have[i] = 1; magv[i] = wmagsize[i]; }
 		for(i=0;i<NUMAMMO;i++) ammov[i] = ammomax[i];
 	}
-	playsong("organo.raw",170L);          // el órgano: solo el primer minuto de la partida; luego, la música de siempre
 	// se pasa de un nivel al siguiente con la vida, el escudo, las armas y la munición que se tengan
 	for(level=firstlevel;level<NUMLEVELS;level++)
 	{
@@ -1877,7 +2017,7 @@ static void playgame(long loadslot)      // loadslot >= 0: empieza cargando esa 
 		}
 		else if (startlevel() < 0) break;
 		r = playlevel();
-		stopsound("AMBIENT"); stopsound("WIND");
+		stopsound("WIND"); stopsong();
 		if (r == 1) levelcomplete();
 		else if (r == 0) gameover();
 		if (r != 1 || mapfile) break;
@@ -1927,7 +2067,6 @@ main(short int argc, char **argv)
 	initkeys();
 	inittimer();
 	initsb(1,0,22050L,1,1,60,1);     // calidad alta: interpola (sin el siseo áspero del remuestreo)
-	sndv("MUSIC",4096L,220L);        // la música de fondo: un bucle que no para nunca
 	initfont();
 	loadpics("tiles000.art");
 	if (setgamemode(2,320L,200L) < 0)
@@ -1940,6 +2079,7 @@ main(short int argc, char **argv)
 	setview(0L,0L,319L,(long)VIEWY2);
 	visibility = 512;
 	loadrecord();
+	loadconfig();
 	for(k=1;k<argc;k++)
 		if (stricmp(argv[k],"-armas") == 0 || stricmp(argv[k],"/armas") == 0) allweapons = 1;
 		else if ((stricmp(argv[k],"-nivel") == 0 || stricmp(argv[k],"/nivel") == 0) && k+1 < argc)

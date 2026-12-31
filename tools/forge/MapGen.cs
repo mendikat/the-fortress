@@ -4,9 +4,10 @@ public enum RoomKind { Normal, Door, Bars, ExitDoor, Exit, SecretDoor, Secret }
 
 /// <summary>Tipo de sala: alturas en unidades del plano (el motor multiplica la z por 16).</summary>
 public sealed record RoomDef(char Key, int Floor, int Ceil, string Wall, string FloorTex, string CeilTex, int Shade,
-    RoomKind Kind = RoomKind.Normal, bool Sky = false, int Visibility = 0);
+    RoomKind Kind = RoomKind.Normal, bool Sky = false, int Visibility = 0,
+    bool Parapet = false);   // Parapet: almena; el jugador no puede subirse (los disparos sí pasan)
 
-public sealed record MapObject(int X, int Y, char Kind, int Ang = 0);
+public sealed record MapObject(int X, int Y, char Kind, int Ang = 0, string Name = "");   // Kind 'D': un adorno de Decor, con su nombre
 
 /// <summary>
 /// Un mapa por celdas (CELL unidades): cada celda tiene una letra de sala o '#' (roca).
@@ -67,9 +68,9 @@ public sealed class GridMap
     readonly Dictionary<RoomDef, char> auto = new();
 
     /// <summary>Una sala sin letra propia (peldaños, almenas...): la misma definición da la misma letra.</summary>
-    public char Def(int floor, int ceil, string wall, string floorTex, string ceilTex, int shade, RoomKind kind = RoomKind.Normal, bool sky = false)
+    public char Def(int floor, int ceil, string wall, string floorTex, string ceilTex, int shade, RoomKind kind = RoomKind.Normal, bool sky = false, bool parapet = false)
     {
-        var d = new RoomDef('\0', floor, ceil, wall, floorTex, ceilTex, shade, kind, sky);
+        var d = new RoomDef('\0', floor, ceil, wall, floorTex, ceilTex, shade, kind, sky, Parapet: parapet);
         if (auto.TryGetValue(d, out var c)) return c;
         c = nextKey++;
         auto[d] = c;
@@ -99,8 +100,8 @@ public sealed class GridMap
     /// <summary>Almenas sobre un adarve de suelo floor: pretil (floor+224) y merlones (floor+512) alternos.</summary>
     public void Crenel(int x0, int y0, int x1, int y1, int floor, int shade, bool allMerlons = false, int skyCeil = 2048)
     {
-        char lo = Def(floor + 224, skyCeil, "WALL_ASHLAR", "FLOOR_FLAG", "SKY", shade, sky: true);
-        char hi = Def(floor + 512, skyCeil, "WALL_ASHLAR", "FLOOR_FLAG", "SKY", shade, sky: true);
+        char lo = Def(floor + 224, skyCeil, "WALL_ASHLAR", "FLOOR_FLAG", "SKY", shade, sky: true, parapet: true);
+        char hi = Def(floor + 512, skyCeil, "WALL_ASHLAR", "FLOOR_FLAG", "SKY", shade, sky: true, parapet: true);
         for (int y = y0; y <= y1; y++)
             for (int x = x0; x <= x1; x++)
                 Cells[x, y] = allMerlons || ((x + y) & 1) == 0 ? hi : lo;
@@ -271,6 +272,7 @@ public sealed class GridMap
                     if (d.Kind is RoomKind.Door or RoomKind.ExitDoor && e.Neighbor < 0) tex = "DOORFRAME";
                     bool bars = (d.Kind == RoomKind.Bars) != (nd?.Kind == RoomKind.Bars) && nd != null;
                     if (bars) { cstat |= 1 | 16; over = (short)T("BARS"); }
+                    if (nd != null && d.Parapet != nd.Parapet) cstat |= 1;      // de un salto se podría caer al otro lado de la muralla
                     int len = Math.Abs(e.X1 - e.X0) + Math.Abs(e.Y1 - e.Y0);
                     w.Write(e.X0 * CELL); w.Write(e.Y0 * CELL);
                     w.Write((short)next.Index); w.Write(nextwall); w.Write(nextsector); w.Write(cstat);
@@ -290,7 +292,7 @@ public sealed class GridMap
             if (sec < 0) throw new Exception($"Objeto '{o.Kind}' en roca: {o.X},{o.Y}");
             var d = sectors[sec].Def;
             int x = o.X * CELL + CELL / 2, y = o.Y * CELL + CELL / 2, z = -d.Floor * 16;
-            string pic; short cstat = 0, statnum = 0, lotag = 0; byte rep = 32, clip = 32; int ang = o.Ang;
+            string pic; short cstat = 0, statnum = 0, lotag = 0; byte rep = 32, clip = 32; int ang = o.Ang, glow = 0;
             switch (o.Kind)
             {
                 case 'W':   // el jefe: el Señor de la Fortaleza, más grande y más ancho
@@ -313,6 +315,25 @@ public sealed class GridMap
                 case 'T': pic = "AMMO_TNT"; statnum = 3; lotag = 24; rep = 15; break;
                 case 'e': pic = "AMMO_CELLS"; statnum = 3; lotag = 25; rep = 15; break;
                 case 'b': pic = "BONES"; statnum = 4; break;
+                case 'D':
+                {
+                    var it = Decor.Items[o.Name]; pic = "D_" + o.Name; statnum = 4; z -= Decor.LiftIn(o.Name, Furnisher.HeightOf(o.Name), d.Ceil - d.Floor) * 16;
+                    if (it.Glow) glow = 10;
+                    if (Decor.Blocks(it.Where)) { cstat = (short)(it.Where == Decor.At.Tree ? 1 : 1 | 256); clip = 24; }     // y para los disparos, salvo las ramas
+                    if (it.Where is Decor.At.Wall or Decor.At.Stand)
+                    {
+                        cstat = 16 | 64;                                                    // sprite de pared, de un lado
+                        int off = CELL / 2 - 6;
+                        if (o.Ang == 512) y -= off; else if (o.Ang == 1024) x += off; else if (o.Ang == 1536) y += off; else x -= off;
+                    }
+                    if (it.Where == Decor.At.Flat) { cstat = 32; z -= 16; }                 // tendido en el suelo
+                    if (it.Where == Decor.At.Hang)
+                    {
+                        z = (-d.Ceil + Furnisher.HeightOf(o.Name)) * 16;
+                        if (o.Name == "HAMS") foreach (var (dx, dy) in new[] { (0, -1), (1, 0), (0, 1), (-1, 0) }) if (Reg(o.X + dx, o.Y + dy) < 0) { x += dx * 70; y += dy * 70; }
+                    }
+                    break;
+                }
                 case 'r': pic = "BARREL"; cstat = 1 | 256; statnum = 4; clip = 24; rep = 28; break;
                 case 't':
                 case 'n':
@@ -333,7 +354,7 @@ public sealed class GridMap
             using var sm = new MemoryStream(); using var sw = new BinaryWriter(sm);
             sw.Write(x); sw.Write(y); sw.Write(z);
             sw.Write(cstat); sw.Write((short)T(pic));
-            sw.Write((sbyte)d.Shade); sw.Write((byte)0); sw.Write(clip); sw.Write((byte)0);
+            sw.Write((sbyte)Math.Max(d.Shade - glow, 0)); sw.Write((byte)0); sw.Write(clip); sw.Write((byte)0);
             sw.Write(rep); sw.Write(rep); sw.Write((sbyte)0); sw.Write((sbyte)0);
             sw.Write((short)sec); sw.Write(statnum);
             sw.Write((short)ang); sw.Write((short)-1); sw.Write((short)0); sw.Write((short)0); sw.Write((short)0);
@@ -357,6 +378,7 @@ public sealed class GridMap
         var problems = new List<string>();
         RoomDef? D(int x, int y) => x < 0 || y < 0 || x >= W || y >= H || Cells[x, y] == '#' ? null : Rooms[Cells[x, y]];
         int Ceil(RoomDef d) => d.Ceil;
+        var solid = Solids();                                         // a un mueble se llega, pero no se pasa por él
         var seen = new bool[W, H];
         var q = new Queue<(int, int)>();
         q.Enqueue((Start.x, Start.y)); seen[Start.x, Start.y] = true;
@@ -372,7 +394,7 @@ public sealed class GridMap
                 if ((a.Kind == RoomKind.Bars) != (b.Kind == RoomKind.Bars) && Cells[x, y] != Cells[nx, ny]) continue;
                 if (b.Floor - a.Floor > 80) continue;
                 if (Math.Min(Ceil(a), Ceil(b)) - Math.Max(a.Floor, b.Floor) < 480) continue;
-                seen[nx, ny] = true; q.Enqueue((nx, ny));
+                seen[nx, ny] = true; if (!solid.ContainsKey((nx, ny))) q.Enqueue((nx, ny));
             }
         }
         bool exit = false;
@@ -396,7 +418,7 @@ public sealed class GridMap
             foreach (var (dx, dy) in new[] { (1, 0), (-1, 0), (0, 1), (0, -1) })
             {
                 int px = x + dx, py = y + dy;
-                if (px < 0 || py < 0 || px >= W || py >= H || back[px, py] || !Walk(px, py, x, y)) continue;
+                if (px < 0 || py < 0 || px >= W || py >= H || back[px, py] || !Walk(px, py, x, y) || solid.ContainsKey((x, y))) continue;
                 back[px, py] = true; q.Enqueue((px, py));
             }
         }
@@ -409,6 +431,7 @@ public sealed class GridMap
                 }
         if (exit)
             foreach (var (c, t) in trapped) problems.Add($"de aquí no se puede salir: sala '{(c < 256 ? c.ToString() : "peldaño")}' ({t.x},{t.y}), {t.n} celdas");
+        CheckJumps(problems);
         int chests = 0;
         foreach (var o in Objects)
         {
@@ -429,6 +452,61 @@ public sealed class GridMap
         }
         if (chests != 4) problems.Add($"{chests} cofres (tienen que ser 4)");
         return problems;
+    }
+
+    // lo que se sube saltando (JUMPVEL en FORT.C): 221 del salto + 96 del escalón; encogiendo las piernas en el aire, 216 más
+    const int JumpClimb = 221 + 96, JumpMax = JumpClimb + 216;
+
+    /// <summary>Las celdas con algo que estorba el paso y su altura (desde encima se salta más arriba).</summary>
+    Dictionary<(int, int), int> Solids()
+    {
+        var r = new Dictionary<(int, int), int>();
+        foreach (var o in Objects)
+            if (o.Kind == 'r') r[(o.X, o.Y)] = 336;
+            else if (o.Kind == 'c') r[(o.X, o.Y)] = 198;
+            else if (o.Kind == 'D' && Decor.Blocks(Decor.Items[o.Name].Where)) r[(o.X, o.Y)] = Furnisher.HeightOf(o.Name);
+        return r;
+    }
+
+    /// <summary>Saltando no se puede acabar en un sitio sin vuelta ni llegar a la salida sin pasar por el portón.</summary>
+    void CheckJumps(List<string> problems)
+    {
+        RoomDef? D(int x, int y) => x < 0 || y < 0 || x >= W || y >= H || Cells[x, y] == '#' ? null : Rooms[Cells[x, y]];
+        var solid = Solids();
+        int Up(int x, int y, int climb) => solid.TryGetValue((x, y), out int h) && h <= climb ? h : 0;      // se puede uno subir encima
+        bool Go(int x, int y, int nx, int ny, int climb, int head)
+        {
+            var a = D(x, y); var b = D(nx, ny);
+            if (a == null || b == null || a.Parapet != b.Parapet) return false;
+            if ((a.Kind == RoomKind.Bars) != (b.Kind == RoomKind.Bars) && Cells[x, y] != Cells[nx, ny]) return false;
+            return b.Floor - a.Floor - (climb > JumpClimb ? Up(x, y, climb) : 0) <= climb && Math.Min(a.Ceil, b.Ceil) - Math.Max(a.Floor, b.Floor) >= head;
+        }
+        bool[,] Flood(IEnumerable<(int, int)> from, bool back, int climb, int head, bool gate)
+        {
+            var seen = new bool[W, H]; var q = new Queue<(int, int)>();
+            foreach (var (x, y) in from) { seen[x, y] = true; q.Enqueue((x, y)); }
+            while (q.Count > 0)
+            {
+                var (x, y) = q.Dequeue();
+                foreach (var (dx, dy) in new[] { (1, 0), (-1, 0), (0, 1), (0, -1) })
+                {
+                    int nx = x + dx, ny = y + dy;
+                    if (D(nx, ny) == null || seen[nx, ny] || (gate && D(nx, ny)!.Kind == RoomKind.ExitDoor)) continue;
+                    if (!(back ? Go(nx, ny, x, y, climb, head) : Go(x, y, nx, ny, climb, head))) continue;
+                    seen[nx, ny] = true; q.Enqueue((nx, ny));
+                }
+            }
+            return seen;
+        }
+        var all = from y in Enumerable.Range(0, H) from x in Enumerable.Range(0, W) select (x, y);
+        var exits = all.Where(c => D(c.x, c.y)?.Kind == RoomKind.Exit).ToList();
+        var start = new[] { (Start.x, Start.y) };
+        var reach = Flood(start, false, JumpMax, 280, false);
+        var home = Flood(exits, true, JumpClimb - 17, 480, false);
+        var stuck = all.Where(c => reach[c.x, c.y] && !home[c.x, c.y]).ToList();
+        if (stuck.Count > 0) problems.Add($"saltando se llega a un sitio sin vuelta: ({stuck[0].x},{stuck[0].y}), {stuck.Count} celdas");
+        var closed = Flood(start, false, JumpMax, 280, true);
+        if (exits.Any(c => closed[c.x, c.y])) problems.Add("saltando se llega a la salida sin abrir el portón");
     }
 
     static long Area(List<Edge> loop)
