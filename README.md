@@ -6,7 +6,8 @@ Un juego de acción en primera persona para MS-DOS, hecho sobre el motor **Build
 
 - Ocho niveles, con cofres, puertas y zonas secretas.
 - Nueve armas, del cuchillo y la ballesta al bazoka y el rayo tesla.
-- Seis tipos de enemigos y un jefe final.
+- Siete tipos de enemigos y un jefe final.
+- Zonas inundadas para nadar y bucear, con oxígeno limitado y pirañas.
 - Guardado de partidas, control de volumen y récord de puntos.
 - Gráficos, efectos de sonido y mapas generados por código, con las herramientas incluidas en el repositorio.
 
@@ -20,6 +21,18 @@ Un juego de acción en primera persona para MS-DOS, hecho sobre el motor **Build
 | ![Las minas de hierro](docs/capturas/nivel7.png)<br>Nivel 7: Las minas de hierro | ![El salón del Señor](docs/capturas/nivel8.png)<br>Nivel 8: El salón del Señor |
 
 ![Menú de pausa](docs/capturas/pausa.png)
+
+### Los enemigos
+
+| | |
+|:---:|:---:|
+| ![Monje tenebroso](docs/capturas/monje-tenebroso.png)<br>Monje tenebroso: ballesta | ![Monje gris](docs/capturas/monje-gris.png)<br>Monje gris: pistola |
+| ![Monje azul](docs/capturas/monje-azul.png)<br>Monje azul: escopeta | ![Soldado calavera](docs/capturas/calavera.png)<br>Soldado calavera: ametralladora |
+| ![Granadero](docs/capturas/granadero.png)<br>Granadero: dinamita | ![Comandante](docs/capturas/comandante.png)<br>Comandante: bazoka |
+
+![Piraña](docs/capturas/pirana.png)
+
+Las pirañas solo atacan en el agua. Al Señor de la Fortaleza tendrás que conocerlo en persona.
 
 ## Ejecutar el juego
 
@@ -61,7 +74,7 @@ Se pueden combinar: `node .vscode/dosbox.js fort.exe -armas -nivel 3`.
 
 ## Cómo se juega
 
-Encuentra las cuatro piezas de cada nivel para abrir el portón de salida. Registra los cofres y desconfía de algunas paredes.
+Encuentra las cuatro piezas de cada nivel para abrir el portón de salida. Registra los cofres y desconfía de algunas paredes. Bajo el agua tienes oxígeno para 20 segundos: sal a respirar antes de que se acabe.
 
 | Tecla | Acción |
 |---|---|
@@ -70,8 +83,8 @@ Encuentra las cuatro piezas de cada nivel para abrir el portón de salida. Regis
 | `,` y `.` | Paso lateral a izquierda y derecha |
 | Mayúsculas | Correr |
 | Bloq Mayús | Correr siempre |
-| A | Saltar |
-| Z | Agacharse |
+| A | Saltar; en el agua, subir |
+| Z | Agacharse; en el agua, bucear |
 | Ctrl | Disparar |
 | R | Recargar |
 | 1 a 9 | Elegir arma |
