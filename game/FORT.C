@@ -1473,7 +1473,7 @@ static void drawhud(void)
 	x = wvx[curweap] + bob;
 	// el borde de abajo del arma, siempre pegado a la barra de estado (sin huecos debajo)
 	y = VIEWY2 + 1 - tilesizy[WV_XBOW + (curweap-1)*2] + 6 + wdrop[curweap] + (klabs(bob)>>1);
-	if (reloadtime > 0) y += min(reloadtime,wreload[curweap]-reloadtime)*3;
+	if (reloadtime > 0) y += max(min(reloadtime,wreload[curweap]-reloadtime),0)*3;     // (tras vaciarla, antes de bajar espera lo que dura el disparo)
 	if (raise > 0) y += raise*6;
 	if (health <= 0) y += 80;
 	fireframe = firetime > 0 && firetime > wrate[curweap]-(curweap == W_MG ? 2 : 5);
